@@ -55,3 +55,27 @@ def test_static_fields(built, tiny_store):
     i = int(np.flatnonzero((q["isin"] == "INE002B07011").to_numpy())[0])
     assert X["coupon_pct"].iloc[i] == 10.5 and X["frequency"].iloc[i] == 12 and X["is_zero_coupon"].iloc[i] == 0.0
     assert X["days_since_issue"].iloc[i] == (q["date"].iloc[i] - date(2024, 1, 15)).days
+
+
+def test_anchor_move_and_bucket_match_features(built):
+    _, a, X = built
+    np.testing.assert_array_equal(X["anchor_move_bp"].to_numpy(), a["anchor_move_bp"].to_numpy())
+    np.testing.assert_array_equal(X["anchor_same_bucket"].to_numpy(), a["anchor_same_bucket"].to_numpy())
+
+
+def test_own_spread_history_features(tiny_store, built):
+    q, a, X = built
+    i = int(np.flatnonzero((q["isin"] == "INE001A07011").to_numpy())[40])
+    d = q["date"].iloc[i]
+    p = tiny_store.prints[(tiny_store.prints["isin"] == "INE001A07011") & (tiny_store.prints["date"] < d)]
+    w = p["value_lakh"]
+    daily = (p.assign(ws=w * p["spread_bp"]).groupby("date")[["ws", "value_lakh"]].sum())
+    s = (daily["ws"] / daily["value_lakh"]).sort_index()
+    assert X["own_last_change_bp"].iloc[i] == pytest.approx(s.iloc[-1] - s.iloc[-2])
+    win = s[s.index >= d - timedelta(days=90)]
+    assert X["own_vol_90d_bp"].iloc[i] == pytest.approx(win.std(ddof=0), rel=1e-6)
+    from bondval.model.peer import tenor_bucket
+
+    peer = PeerIndex.build(peer_inputs(tiny_store))
+    lvl = peer.level(q["rb"].iloc[i], tenor_bucket(q["tenor_years"].iloc[i]), d)
+    assert X["anchor_minus_peer_bp"].iloc[i] == pytest.approx(a["anchor_bp"].iloc[i] - lvl)

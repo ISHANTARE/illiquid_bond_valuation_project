@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from bondval.model.anchor import LOOKBACK_DAYS, compute_anchor, compute_anchors
+from bondval.model.anchor import LOOKBACK_DAYS, MOVE_TAU_DAYS, compute_anchor, compute_anchors
 from bondval.model.peer import PeerIndex, peer_inputs, tenor_bucket
 
 
@@ -19,17 +19,36 @@ def _anchor(store, peer, isin, d, bucket="inst", rb="AA"):
     return compute_anchor(store.as_of(d), peer, isin, bucket, tenor, rb)
 
 
-def test_own_preferred_same_bucket(tiny_store, peer):
-    d = date(2025, 3, 20)
+def _own_case(tiny_store, want_retail_on_last_day: bool) -> date:
+    """A date whose previous trading day of INE001A07011 did / did not include a retail print."""
+    p = tiny_store.prints[tiny_store.prints["isin"] == "INE001A07011"]
+    days = sorted(set(p["date"]))
+    for prev, nxt in zip(days, days[1:]):
+        has_retail = ((p["date"] == prev) & (p["bucket"] == "retail")).any()
+        if prev > date(2025, 3, 1) and has_retail == want_retail_on_last_day:
+            return nxt
+    raise AssertionError
+
+
+def test_own_uses_latest_day_same_bucket_when_present(tiny_store, peer):
+    d = _own_case(tiny_store, True)
     p = tiny_store.prints
-    own = p[(p["isin"] == "INE001A07011") & (p["date"] < d)]
+    last = p[(p["isin"] == "INE001A07011") & (p["date"] < d)]["date"].max()
+    row = p[(p["isin"] == "INE001A07011") & (p["date"] == last) & (p["bucket"] == "retail")].iloc[0]
     a = _anchor(tiny_store, peer, "INE001A07011", d, bucket="retail")
-    last_retail = own[own["bucket"] == "retail"].iloc[-1]
-    assert a.kind == "own"
-    assert a.sources == [("INE001A07011", last_retail["date"], "retail")]
     tb = tenor_bucket((date(2028, 6, 30) - d).days / 365.25)
-    assert a.spread_bp == pytest.approx(last_retail["spread_bp"] + peer.delta("AA", tb, last_retail["date"], d))
-    assert a.age_days == (d - last_retail["date"]).days
+    age = (d - last).days
+    move = age / (age + MOVE_TAU_DAYS) * peer.delta("AA", tb, last, d)
+    assert (a.kind, a.sources, a.age_days, a.same_bucket) == ("own", [("INE001A07011", last, "retail")], age, True)
+    assert a.move_bp == pytest.approx(move)
+    assert a.spread_bp == pytest.approx(row["spread_bp"] + move)
+
+
+def test_own_never_prefers_an_older_same_bucket_print(tiny_store, peer):
+    d = _own_case(tiny_store, False)  # last day had only an inst print; older retail prints exist
+    a = _anchor(tiny_store, peer, "INE001A07011", d, bucket="retail")
+    last = tiny_store.prints[(tiny_store.prints["isin"] == "INE001A07011") & (tiny_store.prints["date"] < d)]["date"].max()
+    assert a.sources == [("INE001A07011", last, "day")] and a.same_bucket is False
     assert _anchor(tiny_store, peer, "INE001A07011", d, bucket="mid").sources[0][2] == "day"  # no mid prints: daily aggregate
 
 
@@ -74,3 +93,13 @@ def test_vector_equals_scalar(tiny_store, peer):
         assert np.isclose(v["anchor_bp"], a.spread_bp, rtol=0, atol=1e-9, equal_nan=True)
         assert (pd.isna(v["anchor_age"]) and a.age_days is None) or v["anchor_age"] == a.age_days
         assert v["anchor_n_sources"] == len(a.sources)
+
+
+def test_vector_carries_move_and_bucket_match(tiny_store, peer):
+    d = _own_case(tiny_store, True)
+    q = pd.DataFrame([dict(isin="INE001A07011", date=d, bucket="retail", tenor_years=3.0, rb="AA"),
+                      dict(isin="INE004D07011", date=d, bucket="retail", tenor_years=3.0, rb="AA")])
+    v = compute_anchors(tiny_store, peer, q)
+    s = compute_anchor(tiny_store.as_of(d), peer, "INE001A07011", "retail", 3.0, "AA")
+    assert v["anchor_move_bp"].iloc[0] == pytest.approx(s.move_bp) and v["anchor_same_bucket"].iloc[0] == 1.0
+    assert v["anchor_move_bp"].iloc[1] == 0.0 and np.isnan(v["anchor_same_bucket"].iloc[1])

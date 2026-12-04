@@ -63,11 +63,33 @@ class Valuation:
 
 
 # ---------------------------------------------------------------- training (shared with backtest)
+def asof_curve_rates(store: MarketStore, dates, tenors: np.ndarray) -> np.ndarray:
+    """FBIL par yield at each tenor from the latest curve dated before each date (NaN if none within 7 days)."""
+    out = np.full(len(tenors), np.nan)
+    d = pd.Series([pd.Timestamp(x).date() for x in dates])
+    for day, idx in d.groupby(d).groups.items():
+        try:
+            curve = store.curves.on_or_before(day - timedelta(days=1))
+        except NoCurveError:
+            continue
+        out[np.asarray(idx)] = curve.rate(np.asarray(tenors, dtype=float)[np.asarray(idx)])
+    return out
+
+
+def asof_spreads(store: MarketStore, prints: pd.DataFrame) -> np.ndarray:
+    """Realised spread of each print against the curve known before its date (bp)."""
+    return (prints["yield"].to_numpy(dtype=float) - asof_curve_rates(store, prints["date"], prints["tenor_years"].to_numpy(dtype=float))) * 1e4
+
+
 def training_frame(store: MarketStore, peer: PeerIndex, prints: pd.DataFrame) -> tuple[pd.DataFrame, np.ndarray, pd.DataFrame, pd.DataFrame]:
-    """Features X, residual target y = realised - anchor, the queries and anchors; rows with no anchor dropped."""
+    """Features X, residual target y, the queries and anchors; rows with no anchor or curve dropped.
+
+    y = (print yield - curve known before the print date) - anchor: exactly what a valuation made at
+    the start of that day has to predict, so training, calibration, testing and serving agree.
+    """
     q = add_ratings(store, queries_from_prints(prints))
     a = compute_anchors(store, peer, q)
-    y = prints["spread_bp"].to_numpy(dtype=float) - a["anchor_bp"].to_numpy(dtype=float)
+    y = asof_spreads(store, prints) - a["anchor_bp"].to_numpy(dtype=float)
     ok = np.isfinite(y)
     q, a = q[ok].reset_index(drop=True), a[ok].reset_index(drop=True)
     return build_features(store, peer, q, a), y[ok], q, a
@@ -201,7 +223,8 @@ class Engine:
         q = pd.DataFrame([dict(isin=isin, date=as_of, bucket=bucket, tenor_years=tenor, workout_type=workout_type, ticket_lakh=float(ticket_lakh))])
         q = add_ratings(self.store, q)
         a = pd.DataFrame({"anchor_kind": [anchor.kind], "anchor_bp": [anchor.spread_bp],
-                          "anchor_age": pd.array([anchor.age_days], dtype="Int64"), "anchor_n_sources": [len(anchor.sources)]})
+                          "anchor_age": pd.array([anchor.age_days], dtype="Int64"), "anchor_n_sources": [len(anchor.sources)],
+                          "anchor_move_bp": [anchor.move_bp], "anchor_same_bucket": [np.nan if anchor.same_bucket is None else float(anchor.same_bucket)]})
         X = build_features(self.store, self.peer, q, a)
         correction = float(self.gbm.predict_point(X)[0])
         qa, cqr_flags = self.cqr.apply(self.gbm.predict_quantiles(X), pd.DataFrame({"rating_bucket": [rb], "staleness": [staleness_bucket(anchor.age_days)]}))

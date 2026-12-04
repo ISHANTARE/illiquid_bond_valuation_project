@@ -114,3 +114,18 @@ def test_cli_value_prints_json(engine, tiny_store, tmp_path, capsys):
     assert out["anchor"]["kind"] in ("own", "issuer", "peer")
     rc = main(["value", "INE999Z07999", "--as-of", "2025-06-11", "--ticket", "25", "--data", str(tmp_path / "data"), "--artifacts", str(tmp_path / "art")])
     assert rc == 1 and json.loads(capsys.readouterr().out) == {"unpriceable": "unknown_isin"}
+
+
+def test_training_target_uses_as_of_curve(tiny_store):
+    """Residual target = (print yield - curve known before the print date) - anchor: what a start-of-day valuation must predict."""
+    from datetime import timedelta
+
+    from bondval.engine import training_frame
+
+    peer = PeerIndex.build(peer_inputs(tiny_store))
+    p = tiny_store.prints[tiny_store.prints["date"] >= date(2025, 3, 3)].iloc[:40]
+    X, y, q, a = training_frame(tiny_store, peer, p)
+    r = p.iloc[0]
+    curve = tiny_store.curves.on_or_before(r["date"] - timedelta(days=1))
+    expect = (r["yield"] - curve.rate(r["tenor_years"])) * 1e4 - a["anchor_bp"].iloc[0]
+    assert y[0] == pytest.approx(expect, abs=1e-9)

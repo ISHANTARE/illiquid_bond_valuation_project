@@ -1,0 +1,88 @@
+from datetime import date
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from bondval.eval.backtest import BacktestConfig, month_starts, run_backtest
+from bondval.model.gbm import QUANTILES
+
+CFG = BacktestConfig(test_start=date(2025, 4, 1), test_end=date(2025, 6, 30), retrain_months=2, calib_months=1, illiquid_min_days=3, fast=True)
+
+
+@pytest.fixture(scope="module")
+def results(tiny_store):
+    return run_backtest(tiny_store, CFG)
+
+
+def test_month_starts():
+    assert month_starts(date(2025, 11, 15), date(2026, 2, 3)) == [date(2025, 11, 1), date(2025, 12, 1), date(2026, 1, 1), date(2026, 2, 1)]
+
+
+def test_backtest_no_test_print_in_train(results):
+    folds = results.attrs["folds"]
+    assert [f["test_month"] for f in folds] == [date(2025, 4, 1), date(2025, 5, 1), date(2025, 6, 1)]
+    assert [f["retrained"] for f in folds] == [True, False, True]
+    for f in folds:
+        assert f["max_train_date"] < f["calib_start"] <= f["max_calib_date"] < f["test_month"]
+        rows = results[results["fold"] == str(f["test_month"])]
+        assert (pd.to_datetime(rows["date"]) >= pd.Timestamp(f["test_month"])).all()
+        assert (pd.to_datetime(rows["date"]) < pd.Timestamp(f["test_month"]) + pd.offsets.MonthBegin(1)).all()
+
+
+def test_only_illiquid_events_tested(results):
+    assert len(results) > 20
+    s = results["staleness_days"]
+    assert ((s >= CFG.illiquid_min_days) | s.isna()).all()
+
+
+def test_result_columns_and_sanity(results):
+    for c in ["isin", "date", "year", "bucket", "rating_bucket", "rating_source", "anchor_kind", "actual_spread_bp", "actual_yield", "actual_price",
+              "pred_spread_bp", "pred_yield", "pred_price", "base_last_price", "base_last_spread_bp", "base_peer_bp",
+              "covered_50", "covered_80", "covered_90", "covered_90_aci"] + [f"q_spread_{a:.2f}" for a in QUANTILES] + [f"q_price_{a:.2f}" for a in QUANTILES]:
+        assert c in results.columns, c
+    Q = results[[f"q_spread_{a:.2f}" for a in QUANTILES]].to_numpy()
+    assert np.all(np.diff(Q, axis=1) >= 0)
+    P = results[[f"q_price_{a:.2f}" for a in QUANTILES]].to_numpy()
+    assert np.all(np.diff(P, axis=1) >= 0) and np.all(P > 0)
+    cov = (results["q_spread_0.05"] <= results["actual_spread_bp"]) & (results["actual_spread_bp"] <= results["q_spread_0.95"])
+    assert (cov == results["covered_90"]).all()
+
+
+SAMPLE = Path("data/sample")
+
+
+@pytest.mark.skipif(not (SAMPLE / "prints.parquet").exists(), reason="data/sample absent")
+def test_fast_backtest_runs_on_sample():
+    from bondval.data.store import MarketStore
+
+    store = MarketStore.load(SAMPLE)
+    res = run_backtest(store, BacktestConfig(test_start=date(2026, 9, 1), fast=True, retrain_months=12, max_train_rows=300_000))
+    assert len(res) > 1000
+
+
+def test_write_report(results, tiny_store, tmp_path):
+    from bondval.eval.report import write_report
+
+    path = write_report(results, tiny_store, CFG, tmp_path)
+    md = path.read_text(encoding="utf-8")
+    for heading in ("## Headline", "## Accuracy vs baselines", "## By year", "## By rating source", "## Rating-leakage audit",
+                    "## By staleness", "## By ticket bucket", "## Environment"):
+        assert heading in md, heading
+    for png in ("calibration.png", "pit.png", "coverage_by_group.png", "error_by_staleness.png"):
+        assert (tmp_path / png).stat().st_size > 1000, png
+    assert (tmp_path / "results.parquet").exists() and (tmp_path / "folds.json").exists()
+
+
+def test_cli_backtest_writes_report_and_serving_artifacts(tiny_store, tmp_path):
+    from bondval.cli import main
+    from bondval.engine import Engine, Valuation
+
+    tiny_store.save(tmp_path / "data")
+    rc = main(["backtest", "--data", str(tmp_path / "data"), "--out", str(tmp_path / "out"), "--fast",
+               "--test-start", "2025-05-01", "--test-end", "2025-06-30", "--illiquid-min-days", "3"])
+    assert rc == 0
+    assert (tmp_path / "out" / "report.md").exists()
+    e = Engine.load(tmp_path / "out" / "artifacts", tmp_path / "data")
+    assert isinstance(e.value("INE001A07011", date(2025, 6, 11), 5.0), Valuation)

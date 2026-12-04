@@ -37,6 +37,35 @@ def _value(args: argparse.Namespace) -> int:
     return 1 if isinstance(v, Unpriceable) else 0
 
 
+def _backtest(args: argparse.Namespace) -> int:
+    import time
+    from datetime import date
+
+    from bondval.data.store import MarketStore
+    from bondval.eval.backtest import BacktestConfig, run_backtest, train_serving
+    from bondval.eval.report import write_report
+    from bondval.model.peer import PeerIndex, peer_inputs
+
+    t0 = time.time()
+    store = MarketStore.load(Path(args.data))
+    cfg = BacktestConfig(illiquid_min_days=args.illiquid_min_days)
+    if args.fast:
+        cfg.fast, cfg.retrain_months, cfg.max_train_rows = True, 12, 300_000
+    if args.test_start:
+        cfg.test_start = date.fromisoformat(args.test_start)
+    if args.test_end:
+        cfg.test_end = date.fromisoformat(args.test_end)
+    peer = PeerIndex.build(peer_inputs(store))
+    results = run_backtest(store, cfg, peer=peer)
+    out = Path(args.out)
+    report = write_report(results, store, cfg, out)
+    train_serving(store, cfg, out / "artifacts", peer=peer)
+    h = json.loads((out / "headline.json").read_text(encoding="utf-8"))
+    keys = ("test_prints", "cov50", "cov80", "cov90", "cov90_aci", "width90_median_bp", "mae_model_bp", "mae_last_spread_bp", "mae_last_price_yield_bp", "mae_model_price", "mae_last_price")
+    print(json.dumps({k: h[k] for k in keys} | {"report": str(report), "seconds": round(time.time() - t0, 1)}, indent=2, default=str))
+    return 0
+
+
 def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="bondval", description="Illiquid Indian corporate bond valuation")
     sub = p.add_subparsers(dest="command", required=True)
@@ -58,8 +87,18 @@ def _parser() -> argparse.ArgumentParser:
     v.add_argument("--artifacts", required=True, help="trained artifacts folder (from backtest)")
     v.set_defaults(func=_value)
 
+    bt = sub.add_parser("backtest", help="walk-forward backtest, report and serving artifacts")
+    bt.add_argument("--data", required=True, help="processed store folder")
+    bt.add_argument("--out", required=True, help="report / artifacts output folder")
+    mode = bt.add_mutually_exclusive_group()
+    mode.add_argument("--fast", action="store_true", help="150 trees, retrain yearly, at most 300k training rows")
+    mode.add_argument("--full", action="store_true", help="400 trees, retrain quarterly, all rows (default)")
+    bt.add_argument("--test-start", default=None)
+    bt.add_argument("--test-end", default=None)
+    bt.add_argument("--illiquid-min-days", type=int, default=7)
+    bt.set_defaults(func=_backtest)
+
     for name, help_ in [
-        ("backtest", "walk-forward backtest and report"),
         ("bench", "performance benchmarks"),
         ("serve", "run the FastAPI service and UI"),
     ]:
