@@ -14,6 +14,7 @@ from typing import Literal
 from bondval.core.daycount import add_months
 
 CouponDaycount = Literal["fixed", "act365"]
+YieldBasis = Literal["auto", "compound", "simple"]
 
 
 @dataclass(frozen=True)
@@ -25,6 +26,7 @@ class BondTerms:
     redemption: float = 100.0  # per 100 face value, paid at maturity
     coupon_daycount: CouponDaycount = "fixed"
     perpetual: bool = False
+    yield_basis: YieldBasis = "auto"  # how NSE quotes this bond's yield; see core.pricing
 
 
 def _step(terms: BondTerms) -> int:

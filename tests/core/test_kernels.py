@@ -26,7 +26,7 @@ def _rows(settle, bonds):
 
 
 def test_pack_shapes_and_padding():
-    T, CF, simple = pack_cashflows([[(0.5, 104.0)], [(0.5, 4.0), (1.5, 104.0)]])
+    T, CF, simple = pack_cashflows([[(0.5, 104.0)], [(0.5, 4.0), (0.9, 104.0)]])
     assert T.shape == CF.shape == (2, 2)
     assert np.isnan(T[0, 1]) and np.isnan(CF[0, 1])
     assert simple.tolist() == [True, False]

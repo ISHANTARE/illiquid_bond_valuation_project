@@ -1,7 +1,6 @@
 """Numba batch price<->yield kernels over NaN-padded cash-flow matrices.
 
-Same maths as ``core.pricing`` (simple yield when the last flow is <= 1 year away, else
-compound), vectorised across bonds for backtests and benchmarks.
+Same maths as ``core.pricing`` (simple yield when one flow is left, else compound), vectorised across bonds for backtests and benchmarks.
 """
 
 from __future__ import annotations
@@ -24,7 +23,7 @@ def pack_cashflows(rows: list[list[tuple[float, float]]]) -> tuple[np.ndarray, n
         a = np.asarray(r, dtype=np.float64)
         T[i, : len(r)] = a[:, 0]
         CF[i, : len(r)] = a[:, 1]
-        simple[i] = a[-1, 0] <= 1.0
+        simple[i] = len(r) == 1 and a[0, 0] <= 1.0  # final coupon period: simple yield (see core.pricing)
     return T, CF, simple
 
 

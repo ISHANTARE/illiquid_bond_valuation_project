@@ -1,20 +1,18 @@
 """Scalar price/yield maths with NSE conventions.
 
 * Prices are clean, per 100 face value. Accrued = 100 * coupon * days_since_last_coupon / 365.
-* Yield basis ``"auto"``: if the last cash flow is <= 365 days after settlement the yield is
-  simple (money-market), ``1 + y*d/365``; otherwise compound, ``(1+y)**(d/365)``. Verified on
-  real NSE trades (tests/core/test_pricing.py).
+* Yield basis ``"auto"``: in the final coupon period (exactly one cash flow left, within a year) the yield is
+  simple (money-market), ``1 + y*d/365``; otherwise compound, ``(1+y)**(d/365)`` for every flow.
+  Verified on real NSE trades (tests/core/test_pricing.py): a 105-day single-flow bond is simple,
+  an 87-day bond with three monthly flows is compound.
 """
 
 from __future__ import annotations
 
 import math
 from datetime import date
-from typing import Literal
 
-from bondval.core.schedule import BondTerms, cashflows, schedule_dates
-
-YieldBasis = Literal["auto", "compound", "simple"]
+from bondval.core.schedule import BondTerms, YieldBasis, cashflows, schedule_dates
 
 Y_LO, Y_HI = -0.5, 2.0
 
@@ -37,8 +35,9 @@ def _times(terms: BondTerms, settle: date, workout: date | None) -> list[tuple[f
 
 
 def _is_simple(flows: list[tuple[float, float]], basis: YieldBasis) -> bool:
+    """``basis=None`` callers resolve it from ``terms.yield_basis`` before calling."""
     if basis == "auto":
-        return flows[-1][0] <= 1.0
+        return len(flows) == 1 and flows[0][0] <= 1.0
     return basis == "simple"
 
 
@@ -56,26 +55,29 @@ def _pv_and_deriv(flows: list[tuple[float, float]], y: float, simple: bool) -> t
     return pv, dpv
 
 
-def dirty_price(terms: BondTerms, settle: date, y: float, workout: date | None = None, basis: YieldBasis = "auto") -> float:
+def dirty_price(terms: BondTerms, settle: date, y: float, workout: date | None = None, basis: YieldBasis | None = None) -> float:
     flows = _times(terms, settle, workout)
+    basis = basis or terms.yield_basis
     if not flows:
         raise ValueError("no cash flows after settlement (matured)")
     return _pv_and_deriv(flows, y, _is_simple(flows, basis))[0]
 
 
-def clean_price(terms: BondTerms, settle: date, y: float, workout: date | None = None, basis: YieldBasis = "auto") -> float:
+def clean_price(terms: BondTerms, settle: date, y: float, workout: date | None = None, basis: YieldBasis | None = None) -> float:
     return dirty_price(terms, settle, y, workout, basis) - accrued(terms, settle)
 
 
-def modified_duration(terms: BondTerms, settle: date, y: float, workout: date | None = None, basis: YieldBasis = "auto") -> float:
+def modified_duration(terms: BondTerms, settle: date, y: float, workout: date | None = None, basis: YieldBasis | None = None) -> float:
     flows = _times(terms, settle, workout)
+    basis = basis or terms.yield_basis
     pv, dpv = _pv_and_deriv(flows, y, _is_simple(flows, basis))
     return -dpv / pv
 
 
-def yield_from_clean(terms: BondTerms, settle: date, price: float, workout: date | None = None, basis: YieldBasis = "auto") -> float:
+def yield_from_clean(terms: BondTerms, settle: date, price: float, workout: date | None = None, basis: YieldBasis | None = None) -> float:
     """Yield reproducing ``price``: Newton from the coupon, bisection fallback on [-0.5, 2.0]."""
     flows = _times(terms, settle, workout)
+    basis = basis or terms.yield_basis
     if not flows:
         raise ValueError("no cash flows after settlement (matured)")
     simple = _is_simple(flows, basis)

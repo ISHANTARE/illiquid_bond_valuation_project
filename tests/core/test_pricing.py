@@ -105,3 +105,24 @@ def test_modified_duration_matches_finite_difference():
     y, h = 0.078, 1e-6
     fd = -(dirty_price(RIL, s, y + h) - dirty_price(RIL, s, y - h)) / (2 * h) / dirty_price(RIL, s, y)
     assert modified_duration(RIL, s, y) == pytest.approx(fd, rel=1e-6)
+
+
+MCRED = BondTerms("INE101Q07BK8", 0.09, 12, date(2027, 2, 28), coupon_daycount="act365")
+
+
+def test_short_multi_flow_bond_compound_matches_nse():
+    """Real NSE RFQ trades settled 03-12-2026: 87 days left but three monthly flows -> compound.
+
+    NSE uses simple yield only in the final coupon period (one flow left), not "under a year".
+    """
+    for y, p in [(0.1125, 99.5997), (0.11, 99.6527), (0.1025, 99.8135)]:
+        assert abs(clean_price(MCRED, date(2026, 12, 3), y) - p) < 0.002
+
+
+def test_terms_yield_basis_is_the_default():
+    single = BondTerms("X", 0.10, 12, date(2026, 11, 20), coupon_daycount="act365")
+    comp = BondTerms("X", 0.10, 12, date(2026, 11, 20), coupon_daycount="act365", yield_basis="compound")
+    s = date(2026, 11, 2)
+    assert clean_price(comp, s, 0.1133) == clean_price(single, s, 0.1133, basis="compound")
+    assert clean_price(single, s, 0.1133) == clean_price(single, s, 0.1133, basis="simple")
+    assert abs(clean_price(comp, s, 0.1133) - 99.9609) < 0.002  # real NSE trade, Muthoot Capital 10% 20NV26
