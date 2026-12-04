@@ -87,6 +87,8 @@ def headline(r: pd.DataFrame) -> dict:
         "test_prints": len(r), "bonds": int(r["isin"].nunique()),
         "cov50": _cov(r, "covered_50"), "cov80": _cov(r, "covered_80"), "cov90": _cov(r, "covered_90"), "cov90_aci": _cov(r, "covered_90_aci"),
         "cov90_price": _cov(r, "covered_price_90") if "covered_price_90" in r else "–",
+        "cov90_price_where_conventions_fit": _cov(r[r["yield_source"] == "price"], "covered_price_90") if "yield_source" in r else "–",
+        "share_convention_mismatch": float((r["yield_source"] == "nse").mean()) if "yield_source" in r else float("nan"),
         "cov90_day_bootstrap": f"[{lo:.3f}, {hi:.3f}]",
         "mae_model_bp_all_rows": mae(r["pred_spread_bp"] - r["actual_spread_bp"]),
         "median_abs_err_bp_all_rows": float(np.nanmedian(np.abs(r["pred_spread_bp"] - r["actual_spread_bp"]))),

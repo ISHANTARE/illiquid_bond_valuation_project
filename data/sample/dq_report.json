@@ -46,13 +46,14 @@
     "no_workout": 514,
     "minor_workout": 2318,
     "tenor<=0": 223,
+    "no_implied_yield": 606,
     "no_curve": 0,
-    "prints_out": 270183,
+    "prints_out": 269577,
     "isins": 7931,
     "by_bucket": {
-      "inst": 117807,
-      "retail": 97749,
-      "mid": 54627
+      "inst": 117753,
+      "retail": 97319,
+      "mid": 54505
     }
   },
   "curves": {
@@ -88,30 +89,30 @@
       "2023": {
         "pit_bond": 0.0663,
         "pit_issuer": 0.0267,
-        "snapshot_bond": 0.4105,
-        "snapshot_issuer": 0.4233,
+        "snapshot_bond": 0.4106,
+        "snapshot_issuer": 0.4232,
         "unknown": 0.0732
       },
       "2024": {
         "pit_bond": 0.1177,
-        "pit_issuer": 0.0993,
-        "snapshot_bond": 0.4373,
-        "snapshot_issuer": 0.3252,
+        "pit_issuer": 0.0991,
+        "snapshot_bond": 0.4376,
+        "snapshot_issuer": 0.325,
         "unknown": 0.0205
       },
       "2025": {
-        "pit_bond": 0.1173,
-        "pit_issuer": 0.0844,
-        "snapshot_bond": 0.5658,
-        "snapshot_issuer": 0.2209,
+        "pit_bond": 0.1175,
+        "pit_issuer": 0.0846,
+        "snapshot_bond": 0.5677,
+        "snapshot_issuer": 0.2184,
         "unknown": 0.0117
       },
       "2026": {
-        "pit_bond": 0.1,
-        "pit_issuer": 0.098,
-        "snapshot_bond": 0.7549,
-        "snapshot_issuer": 0.0408,
-        "unknown": 0.0063
+        "pit_bond": 0.1002,
+        "pit_issuer": 0.0983,
+        "snapshot_bond": 0.755,
+        "snapshot_issuer": 0.0401,
+        "unknown": 0.0064
       }
     },
     "snapshot_vs_pit": {
@@ -132,23 +133,23 @@
         "snapshot_differs_share": 0.2091
       },
       "2024": {
-        "prints_with_both": 3798,
-        "snapshot_differs_share": 0.1596
+        "prints_with_both": 3791,
+        "snapshot_differs_share": 0.1599
       },
       "2025": {
         "prints_with_both": 8349,
         "snapshot_differs_share": 0.2234
       },
       "2026": {
-        "prints_with_both": 18599,
+        "prints_with_both": 18598,
         "snapshot_differs_share": 0.2005
       }
     }
   },
-  "build_seconds": 160.6,
+  "build_seconds": 124.1,
   "sample": {
     "from": "2025-07-01",
-    "prints": 141443,
+    "prints": 140926,
     "isins": 4005,
     "note": "subset of the full processed store; DQ counts above describe the full build"
   }

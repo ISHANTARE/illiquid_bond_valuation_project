@@ -4,10 +4,12 @@ A print's spread is an *observation*: it uses the curve of its own trade date (l
 on/before it, within 7 days). Predictions as of day d use only curves before d (data.store).
 Spread = yield - FBIL annualised par yield at the bond's remaining life to its workout date
 (maturity, or the call/put date for YTC/YTP prints), in basis points. The yield is the one implied
-by the print's value-weighted clean price under the bond's reconciled conventions, not NSE's
-printed yield: NSE sometimes prints yields rounded to whole percent (±50 bp) while the price is
-exact, and valuations are consumed as prices, so price and spread must mirror each other exactly.
-NSE's yield is kept as ``yield_reported``.
+by the print's value-weighted clean price under the bond's reconciled conventions *when that is
+consistent with NSE's printed yield within the yield's rounding* (NSE sometimes prints yields
+rounded to whole percent while the price is exact): then price and spread mirror each other
+exactly (``yield_source="price"``). Otherwise our inferred conventions don't fit that trade (mostly
+zero-coupon/cumulative bonds' older trades) and NSE's own yield is kept (``yield_source="nse"``,
+counted as ``convention_mismatch``). NSE's yield is always kept as ``yield_reported``.
 """
 
 from __future__ import annotations
@@ -49,7 +51,10 @@ def build_prints(trades: pd.DataFrame, conventions: pd.DataFrame, curves: CurveB
         for r in conventions[conventions["status"].isin(USABLE_STATUS)].itertuples(index=False)
     }
     conv = conventions[["isin", "status", "maturity", "perpetual"]].rename(columns={"status": "price_status"})
-    t = trades[["isin", "trade_ts", "settle_date", "value_lakh", "yield_pct", "price", "yield_type", "put_call_date"]].merge(conv, on="isin", how="left")
+    cols = ["isin", "trade_ts", "settle_date", "value_lakh", "yield_pct", "price", "yield_type", "put_call_date"]
+    t = trades[cols + (["yield_decimals"] if "yield_decimals" in trades else [])].merge(conv, on="isin", how="left")
+    if "yield_decimals" not in t:
+        t["yield_decimals"] = 2
 
     st = t["price_status"].fillna("no_terms")
     counts["no_terms"] = int(st.eq("no_terms").sum())
@@ -78,7 +83,8 @@ def build_prints(trades: pd.DataFrame, conventions: pd.DataFrame, curves: CurveB
     t = t.assign(_w=v, _yw=v * t["yield_pct"] / 100.0, _pw=v * t["price"])
     g = t.groupby(key, sort=True)
     p = g.agg(n_trades=("isin", "size"), value_lakh=("value_lakh", "sum"), _w=("_w", "sum"), _yw=("_yw", "sum"), _pw=("_pw", "sum"),
-              workout=("workout", "first"), yield_type=("yield_type", "first"), price_status=("price_status", "first")).reset_index()
+              workout=("workout", "first"), yield_type=("yield_type", "first"), price_status=("price_status", "first"),
+              dec=("yield_decimals", "min")).reset_index()
     p["yield_reported"] = p["_yw"] / p["_w"]
     p["price"] = p["_pw"] / p["_w"]
     sc = t.groupby(key + ["settle_date"], sort=False).size().rename("c").reset_index()
@@ -91,11 +97,16 @@ def build_prints(trades: pd.DataFrame, conventions: pd.DataFrame, curves: CurveB
     counts["tenor<=0"] = int(bad_tenor.sum())
     p = p[~bad_tenor.to_numpy()].copy()
 
-    p["yield"] = implied_yields([terms[i] for i in p["isin"]], [x.date() for x in p["settle"]], [x.date() for x in p["workout"]],
-                                p["price"].to_numpy(dtype=float))
-    bad_y = ~np.isfinite(p["yield"].to_numpy())
+    implied = implied_yields([terms[i] for i in p["isin"]], [x.date() for x in p["settle"]], [x.date() for x in p["workout"]],
+                             p["price"].to_numpy(dtype=float))
+    bad_y = ~np.isfinite(implied)
     counts["no_implied_yield"] = int(bad_y.sum())
-    p = p[~bad_y].copy()
+    p, implied = p[~bad_y].copy(), implied[~bad_y]
+    band = 0.5 * 10.0 ** (-p["dec"].fillna(2).to_numpy(dtype=float)) / 100.0 + 1e-4  # printed-yield rounding + 1 bp averaging
+    consistent = np.abs(implied - p["yield_reported"].to_numpy()) <= band
+    counts["convention_mismatch"] = int((~consistent).sum())
+    p["yield"] = np.where(consistent, implied, p["yield_reported"].to_numpy())
+    p["yield_source"] = np.where(consistent, "price", "nse")
 
     p["curve_rate"] = np.nan
     no_curve = 0
@@ -113,7 +124,7 @@ def build_prints(trades: pd.DataFrame, conventions: pd.DataFrame, curves: CurveB
     for c in ("date", "settle", "workout"):
         p[c] = p[c].dt.date
     p["bucket"] = p["bucket"].astype(str)
-    cols = ["isin", "date", "bucket", "n_trades", "value_lakh", "yield", "yield_reported", "price", "settle", "workout", "tenor_years", "curve_rate", "spread_bp", "yield_type", "price_status"]
+    cols = ["isin", "date", "bucket", "n_trades", "value_lakh", "yield", "yield_reported", "yield_source", "price", "settle", "workout", "tenor_years", "curve_rate", "spread_bp", "yield_type", "price_status"]
     p = p[cols].sort_values(["date", "isin", "bucket"]).reset_index(drop=True)
     counts["prints_out"] = len(p)
     return p, counts

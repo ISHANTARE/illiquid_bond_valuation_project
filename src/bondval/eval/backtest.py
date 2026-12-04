@@ -182,6 +182,7 @@ def _fold_frame(store, test, q, a, info, groups, anchor_t, point, qa, flags, cov
             "staleness_bucket": groups["staleness"].to_numpy()[test], "anchor_kind": a["anchor_kind"].to_numpy()[test],
             "anchor_age": a["anchor_age"].to_numpy(dtype=float, na_value=np.nan)[test], "anchor_bp": anchor_t, "cqr_flag": flags,
             "price_status": p["price_status"].to_numpy(), "tenor_years": p["tenor_years"].to_numpy(), "curve_asof": curve,
+            "yield_source": p["yield_source"].to_numpy() if "yield_source" in p else "price",
             "actual_spread_bp": actual, "actual_yield": p["yield"].to_numpy(), "actual_price": p["price"].to_numpy(),
             "pred_spread_bp": pred_spread, "pred_yield": curve + pred_spread / 1e4,
             "base_last_spread_bp": inf["base_last_spread_bp"].to_numpy(), "base_last_price": inf["base_last_price"].to_numpy(),

@@ -150,3 +150,10 @@ def test_headline_reports_clustered_cis_and_all_rows(results):
     h = headline(results.reset_index(drop=True))
     for k in ("cov90_price", "cov90_day_bootstrap", "mae_model_bp_all_rows", "mae_gain_vs_last_spread_bp", "win_rate_vs_last_spread"):
         assert k in h, k
+
+
+def test_headline_splits_price_coverage_by_yield_source(results):
+    from bondval.eval.report import headline
+
+    h = headline(results.reset_index(drop=True))
+    assert h["share_convention_mismatch"] == 0.0 and h["cov90_price_where_conventions_fit"] == h["cov90_price"]
