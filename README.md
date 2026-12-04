@@ -84,7 +84,7 @@ Code map: `src/bondval/`
 
 ## Running on other data (out-of-sample)
 
-`bondval build` accepts any folder of files in these public formats, so evaluators can supply a different date range:
+`bondval build` accepts any folder of files in these public formats, so evaluators can supply a different date range. With no flags it reads the layout below (`data/raw/nse`, `data/raw/fbil`, `data/raw/nsdl`, `data/raw/crd`):
 
 - `--nse DIR`: NSE CBRICS trade-report CSVs (`bricsonline.nseindia.com`). The standard 18-column header is: Seller Deal Type, Buyer Deal Type, ISIN, Listed / Unlisted Security, Issuer Name, Coupon, Issue Description, Price, Yield, Yield Type, Outside Yield Range, Put/Call Date, Trade Value in Rs. Lacs, Trade Date & Time, Settlement Date, Reported trade/Trade executed on RFQ platform, Remarks, Settlement Status. BOM, CRLF, blank lines, overlapping files and an unquoted comma in the description are handled.
 - `--fbil DIR`: FBIL daily files named `fbil_gsec_YYYY-MM-DD.xlsx` or `.xls` (`tools/fetch_fbil.py` downloads them).
@@ -92,7 +92,7 @@ Code map: `src/bondval/`
 - `--crd GLOB`: NSE CF-CRD credit-rating CSVs (optional; without them ratings fall back to the NSDL snapshot, flagged).
 
 ```
-uv run bondval build --nse BricsOnlineNSEIndia --fbil data/raw/fbil --nsdl data/raw/nsdl --crd "CF-CRD-*.csv" --out data/processed
+uv run bondval build --nse data/raw/nse --fbil data/raw/fbil --nsdl data/raw/nsdl --crd "data/raw/crd/CF-CRD-*.csv" --out data/processed
 uv run bondval backtest --data data/processed --fast --out reports/fast
 uv run bondval value INE115A07RE1 --as-of 2026-12-04 --ticket 5 --data data/processed --artifacts reports/fast/artifacts
 ```

@@ -1,9 +1,6 @@
 # Raw market data: never committed (licensing, size). Rebuild with `bondval build`.
-BricsOnlineNSEIndia/
-CF-CRD-*.csv
 data/raw/
 data/processed/
-data/RestructuringDetails_*.xlsx
 *.pdf
 
 # Generated outputs

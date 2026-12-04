@@ -1,3 +1,5 @@
+> **Historical document** (start of the build, 2026-12-04). Since then the code was built per the plan, and raw data moved to `data/raw/` (`nse/`, `crd/`, `fbil/`, `nsdl/`, `brief/`). Current status: [README.md](../README.md), [SUBMISSION.md](../SUBMISSION.md).
+
 # Handoff — Yubi Challenge, Problem 2 (Illiquid Bond Valuation)
 
 *Written 2026-12-04, at the end of the design/planning session. Read this first, then the spec and plan it links.*

@@ -10,7 +10,7 @@ run:  ## fast walk-forward backtest on data/sample, report + artifacts, then val
 	$(RUN) bondval value $(DEMO_ISINS) --as-of $(AS_OF) --ticket 5 --data data/sample --artifacts reports/fast/artifacts
 
 build:  ## rebuild the processed store from raw files (raw data is not in git; see data/SOURCES.md)
-	$(RUN) bondval build --nse BricsOnlineNSEIndia --fbil data/raw/fbil --nsdl data/raw/nsdl --crd "CF-CRD-*.csv" --out data/processed
+	$(RUN) bondval build --nse data/raw/nse --fbil data/raw/fbil --nsdl data/raw/nsdl --crd "data/raw/crd/CF-CRD-*.csv" --out data/processed
 
 full:  ## full 2022-01..2026-11 walk-forward backtest on the full processed store (about an hour)
 	$(RUN) bondval backtest --data data/processed --full --out reports/full

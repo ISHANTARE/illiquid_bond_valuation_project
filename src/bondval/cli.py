@@ -96,11 +96,11 @@ def _parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="command", required=True)
 
     b = sub.add_parser("build", help="ingest raw NSE/FBIL/NSDL/CF-CRD data into a processed store")
-    b.add_argument("--nse", required=True, help="folder of NSE CBRICS *.csv exports (18-column format)")
-    b.add_argument("--fbil", required=True, help="folder of FBIL fbil_gsec_YYYY-MM-DD.xls[x] files")
-    b.add_argument("--nsdl", required=True, help="folder with NSDL List_of_securitites*.xlsx and RestructuringDetails_*.xlsx")
-    b.add_argument("--crd", default="CF-CRD-*.csv", help="glob of NSE CF-CRD credit-rating CSVs (may match nothing)")
-    b.add_argument("--out", required=True, help="output folder for the processed store")
+    b.add_argument("--nse", default="data/raw/nse", help="folder of NSE CBRICS *.csv exports (18-column format)")
+    b.add_argument("--fbil", default="data/raw/fbil", help="folder of FBIL fbil_gsec_YYYY-MM-DD.xls[x] files")
+    b.add_argument("--nsdl", default="data/raw/nsdl", help="folder with NSDL List_of_securitites*.xlsx and RestructuringDetails_*.xlsx")
+    b.add_argument("--crd", default="data/raw/crd/CF-CRD-*.csv", help="glob of NSE CF-CRD credit-rating CSVs (may match nothing)")
+    b.add_argument("--out", default="data/processed", help="output folder for the processed store")
     b.add_argument("--workers", type=int, default=None)
     b.set_defaults(func=_build)
 
