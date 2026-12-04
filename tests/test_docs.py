@@ -52,3 +52,15 @@ def test_benchmark_numbers_are_traceable():
     nums = set(re.findall(r"(?<![\w.])\d[\d,]*\.\d+|(?<![\w.])\d{1,3}(?:,\d{3})+", sec))
     missing = [n for n in nums if n.replace(",", "") not in sources]
     assert not missing, missing
+
+
+def test_every_dependency_is_pinned_exactly():
+    import tomllib
+
+    py = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    deps = py["project"]["dependencies"] + py["dependency-groups"]["dev"] + py["build-system"]["requires"]
+    loose = [d for d in deps if "==" not in d]
+    assert not loose, loose
+    docker = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+    assert re.search(r"^FROM python:\d+\.\d+\.\d+-slim-bookworm", docker, re.M)
+    assert "uv:0.10.9" in docker and "--frozen" in docker

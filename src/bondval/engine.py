@@ -137,6 +137,7 @@ def _na(x) -> bool:
 class Engine:
     def __init__(self, store: MarketStore, peer: PeerIndex, gbm: GbmBundle, cqr: MondrianCQR) -> None:
         self.store, self.peer, self.gbm, self.cqr = store, peer, gbm, cqr
+        self.aci_alpha: float | None = None  # adaptive miscoverage for the 90% band, carried over from the backtest
 
     # -- persistence
     def save(self, artifacts_dir: Path) -> None:
@@ -144,14 +145,20 @@ class Engine:
         d.mkdir(parents=True, exist_ok=True)
         self.gbm.save(d / "gbm")
         self.cqr.save(d / "cqr.json")
-        (d / "meta.json").write_text(json.dumps({"peer_halflife_days": self.peer.halflife_days, "data_through": str(self.store.last_date)}), encoding="utf-8")
+        (d / "meta.json").write_text(json.dumps({"peer_halflife_days": self.peer.halflife_days, "data_through": str(self.store.last_date),
+                                                "aci_alpha": self.aci_alpha}), encoding="utf-8")
 
     @classmethod
     def from_artifacts(cls, artifacts_dir: Path, store: MarketStore) -> Engine:
         d = Path(artifacts_dir)
         meta = json.loads((d / "meta.json").read_text(encoding="utf-8"))
         peer = PeerIndex.build(peer_inputs(store), halflife_days=meta["peer_halflife_days"])
-        return cls(store, peer, GbmBundle.load(d / "gbm"), MondrianCQR.load(d / "cqr.json"))
+        e = cls(store, peer, GbmBundle.load(d / "gbm"), MondrianCQR.load(d / "cqr.json"))
+        e.aci_alpha = meta.get("aci_alpha")
+        return e
+
+    def _alphas(self) -> dict[float, float] | None:
+        return None if self.aci_alpha is None else {0.90: float(self.aci_alpha)}
 
     @classmethod
     def load(cls, artifacts_dir: Path, data_dir: Path) -> Engine:
@@ -243,7 +250,8 @@ class Engine:
                           "anchor_move_bp": [anchor.move_bp], "anchor_same_bucket": [np.nan if anchor.same_bucket is None else float(anchor.same_bucket)]})
         X = build_features(self.store, self.peer, q, a)
         correction = float(self.gbm.predict_point(X)[0])
-        qa, cqr_flags = self.cqr.apply(self.gbm.predict_quantiles(X), pd.DataFrame({"rating_bucket": [rb], "staleness": [staleness_bucket(anchor.age_days)]}))
+        qa, cqr_flags = self.cqr.apply(self.gbm.predict_quantiles(X), pd.DataFrame({"rating_bucket": [rb], "staleness": [staleness_bucket(anchor.age_days)]}),
+                                        alphas=self._alphas())
         spread_q = anchor.spread_bp + qa[0]
         spread = anchor.spread_bp + correction
         yield_q = curve_rate + spread_q / 1e4
@@ -313,11 +321,9 @@ def to_jsonable(v: Valuation | Unpriceable) -> dict:
 
 
 def _simple_flag(terms: BondTerms, rows: list[tuple[float, float]]) -> bool:
-    if terms.yield_basis == "simple":
-        return True
-    if terms.yield_basis == "compound":
-        return False
-    return len(rows) == 1 and rows[0][0] <= 1.0
+    from bondval.core.kernels import simple_flag
+
+    return simple_flag(terms.yield_basis, rows)
 
 
 def _value_batch(self: Engine, isins, as_of: date, ticket_lakh: float) -> pd.DataFrame:
@@ -349,7 +355,7 @@ def _value_batch(self: Engine, isins, as_of: date, ticket_lakh: float) -> pd.Dat
     q = add_ratings(self.store, q)
     a = compute_anchors(self.store, self.peer, q)
     X = build_features(self.store, self.peer, q, a)
-    qa, _ = self.cqr.apply(self.gbm.predict_quantiles(X), cqr_groups(q, a))
+    qa, _ = self.cqr.apply(self.gbm.predict_quantiles(X), cqr_groups(q, a), alphas=self._alphas())
     anchor = a["anchor_bp"].to_numpy(dtype=float)
     spread = anchor + self.gbm.predict_point(X)
     y = curve_rate + spread / 1e4

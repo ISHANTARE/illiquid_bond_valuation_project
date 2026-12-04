@@ -18,7 +18,7 @@ import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
-from bondval.eval.metrics import crps_from_quantiles, mae, pit_values, rmse, wilson_ci  # noqa: E402
+from bondval.eval.metrics import crps_from_quantiles, day_bootstrap, mae, pit_values, rmse, wilson_ci  # noqa: E402
 from bondval.model.gbm import QUANTILES  # noqa: E402
 
 QCOLS = [f"q_spread_{a:.2f}" for a in QUANTILES]
@@ -79,9 +79,19 @@ def headline(r: pd.DataFrame) -> dict:
     y = r["actual_spread_bp"].to_numpy()
     Q = r[QCOLS].to_numpy()
     c = common_rows(r)
+    days = r["date"].astype(str).to_numpy()
+    lo, hi = day_bootstrap(days, r["covered_90"].to_numpy(dtype=float))
+    gain = np.abs(c["pred_spread_bp"] - c["actual_spread_bp"]) - np.abs(c["base_last_spread_bp"] - c["actual_spread_bp"])
+    glo, ghi = day_bootstrap(c["date"].astype(str).to_numpy(), gain.to_numpy()) if len(c) else (float("nan"), float("nan"))
     return {
         "test_prints": len(r), "bonds": int(r["isin"].nunique()),
         "cov50": _cov(r, "covered_50"), "cov80": _cov(r, "covered_80"), "cov90": _cov(r, "covered_90"), "cov90_aci": _cov(r, "covered_90_aci"),
+        "cov90_price": _cov(r, "covered_price_90") if "covered_price_90" in r else "–",
+        "cov90_day_bootstrap": f"[{lo:.3f}, {hi:.3f}]",
+        "mae_model_bp_all_rows": mae(r["pred_spread_bp"] - r["actual_spread_bp"]),
+        "median_abs_err_bp_all_rows": float(np.nanmedian(np.abs(r["pred_spread_bp"] - r["actual_spread_bp"]))),
+        "mae_gain_vs_last_spread_bp": f"{float(gain.mean()):.2f} [{glo:.2f}, {ghi:.2f}]" if len(c) else "–",
+        "win_rate_vs_last_spread": float((gain < 0).mean()) if len(c) else float("nan"),
         "width90_median_bp": float(np.median(Q[:, 6] - Q[:, 0])), "crps_bp": crps_from_quantiles(Q, y),
         "common_rows": len(c),
         "mae_model_bp": mae(c["pred_spread_bp"] - c["actual_spread_bp"]), "rmse_model_bp": rmse(c["pred_spread_bp"] - c["actual_spread_bp"]),
@@ -117,14 +127,18 @@ def _plots(r: pd.DataFrame, out: Path) -> None:
     fig.savefig(out / "pit.png", dpi=120)
     plt.close(fig)
     # coverage by Mondrian group
-    g = r.groupby(["rating_bucket", "staleness_bucket"])["covered_90"].agg(["mean", "size"]).reset_index()
-    g = g[g["size"] >= 30]
-    fig, ax = plt.subplots(figsize=(max(6, 0.35 * len(g)), 4))
-    ax.bar(range(len(g)), g["mean"], color="#1f5fa6")
+    g = r.groupby(["rating_bucket", "staleness_bucket"])["covered_90"].agg(["sum", "size"]).reset_index()
+    g = g[g["size"] >= 30].reset_index(drop=True)
+    ci = np.array([wilson_ci(int(k), int(n)) for k, n in zip(g["sum"], g["size"])]).reshape(-1, 2)
+    mean = (g["sum"] / g["size"]).to_numpy()
+    fig, ax = plt.subplots(figsize=(max(6, 0.38 * len(g)), 4.4))
+    ax.bar(range(len(g)), mean, color="#1f5fa6", yerr=[mean - ci[:, 0], ci[:, 1] - mean], ecolor="#555", capsize=2)
     ax.axhline(0.9, color="#d9822b", lw=1)
+    for i, n in enumerate(g["size"]):
+        ax.text(i, 0.02, f"n={n}", rotation=90, fontsize=6, color="white", ha="center", va="bottom")
     ax.set_xticks(range(len(g)), [f"{a}|{b}" for a, b in zip(g["rating_bucket"], g["staleness_bucket"])], rotation=70, fontsize=7)
-    ax.set_ylim(0.5, 1.0)
-    ax.set_ylabel("90% coverage (groups with >= 30 prints)")
+    ax.set_ylim(0.0, 1.0)
+    ax.set_ylabel("90% coverage, Wilson 95% CI (groups >= 30 prints)")
     fig.tight_layout()
     fig.savefig(out / "coverage_by_group.png", dpi=120)
     plt.close(fig)
@@ -263,5 +277,5 @@ def regenerate(results_dir: Path, store) -> Path:
     cfg = BacktestConfig()
     if (d / "config.json").exists():
         for k, v in json.loads((d / "config.json").read_text(encoding="utf-8")).items():
-            setattr(cfg, k, date.fromisoformat(v) if k in ("test_start", "test_end") else v)
+            setattr(cfg, k, (date.fromisoformat(v) if v else None) if k in ("test_start", "test_end") else v)
     return write_report(res, store, cfg, d)

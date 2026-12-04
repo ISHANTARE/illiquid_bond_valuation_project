@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import numpy as np
+import pandas as pd
 
 from bondval.model.gbm import QUANTILES
 
@@ -49,3 +50,14 @@ def pit_values(Q: np.ndarray, y: np.ndarray) -> np.ndarray:
     (0 below the lowest forecast quantile, 1 above the highest)."""
     levels = np.asarray(QUANTILES)
     return np.array([np.interp(yi, qi, levels, left=0.0, right=1.0) for qi, yi in zip(Q, y)])
+
+
+def day_bootstrap(days: np.ndarray, values: np.ndarray, B: int = 1000, seed: int = 0) -> tuple[float, float]:
+    """95% CI of the mean of ``values`` resampling whole days (prints on one day share market moves,
+    so treating them as independent understates uncertainty)."""
+    d = pd.Series(np.asarray(values, dtype=float)).groupby(np.asarray(days)).agg(["sum", "count"])
+    s, n = d["sum"].to_numpy(), d["count"].to_numpy()
+    rng = np.random.default_rng(seed)
+    idx = rng.integers(0, len(s), size=(B, len(s)))
+    means = s[idx].sum(axis=1) / n[idx].sum(axis=1)
+    return float(np.percentile(means, 2.5)), float(np.percentile(means, 97.5))

@@ -119,3 +119,34 @@ def test_serving_reuses_final_fold_gbm_when_given(tiny_store, tmp_path):
     engine = train_serving(tiny_store, CFG, tmp_path / "art", gbm=keep["gbm"])
     assert engine.gbm is keep["gbm"]
     assert (tmp_path / "art" / "cqr.json").exists()
+
+
+def test_price_coverage_mirrors_spread_coverage(results):
+    """Prints carry the price-implied yield, so the served ₹ range covers exactly when the spread range does."""
+    assert "covered_price_90" in results.columns
+    assert (results["covered_price_90"] == results["covered_90"]).all()
+
+
+def test_window_defaults_to_the_data(tiny_store):
+    from bondval.eval.backtest import resolve_window
+
+    assert resolve_window(tiny_store, BacktestConfig(test_start=None, test_end=None)) == (date(2025, 4, 1), date(2025, 6, 30))
+    assert resolve_window(tiny_store, BacktestConfig(test_start=date(2025, 5, 1), test_end=None)) == (date(2025, 5, 1), date(2025, 6, 30))
+
+
+def test_default_calibration_window_is_three_months():
+    assert BacktestConfig().calib_months == 3
+
+
+def test_keep_returns_final_aci_alpha(tiny_store):
+    keep = {}
+    run_backtest(tiny_store, CFG, keep=keep)
+    assert 0.001 <= keep["aci_alpha"] <= 0.5
+
+
+def test_headline_reports_clustered_cis_and_all_rows(results):
+    from bondval.eval.report import headline
+
+    h = headline(results.reset_index(drop=True))
+    for k in ("cov90_price", "cov90_day_bootstrap", "mae_model_bp_all_rows", "mae_gain_vs_last_spread_bp", "win_rate_vs_last_spread"):
+        assert k in h, k

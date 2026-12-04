@@ -103,3 +103,30 @@ def yield_batch(T, CF, simple, dirty):
     for i in prange(n):
         out[i] = _solve(T[i], CF[i], simple[i], dirty[i])
     return out
+
+
+def simple_flag(yield_basis: str, rows: list[tuple[float, float]]) -> bool:
+    """Whether a bond's yield discounts simply, given its quoting basis and remaining (t, amount) flows."""
+    if yield_basis == "simple":
+        return True
+    if yield_basis == "compound":
+        return False
+    return len(rows) == 1 and rows[0][0] <= 1.0
+
+
+def implied_yields(terms_list, settles, workouts, clean_prices) -> np.ndarray:
+    """Yield implied by each clean price under its bond's terms (NaN where none exists), via ``yield_batch``."""
+    from bondval.core.pricing import accrued
+    from bondval.core.schedule import cashflows
+
+    n = len(terms_list)
+    rows, simple, dirty = [], np.zeros(n, dtype=np.bool_), np.full(n, np.nan)
+    for i, (t, s, w, px) in enumerate(zip(terms_list, settles, workouts, clean_prices)):
+        wk = None if w == t.maturity else w
+        r = [((d - s).days / 365.0, a) for d, a in cashflows(t, s, wk)]
+        rows.append(r)
+        if r:
+            simple[i] = simple_flag(t.yield_basis, r)
+            dirty[i] = px + accrued(t, s)
+    T, CF, _ = pack_cashflows(rows)
+    return yield_batch(T, CF, simple, dirty)

@@ -158,3 +158,22 @@ def test_value_batch_equals_scalar(engine, tiny_store):
         assert r.price_q05 == pytest.approx(v.quantiles["price"][0.05], abs=1e-8)
         assert r.price_q95 == pytest.approx(v.quantiles["price"][0.95], abs=1e-8)
         assert r.anchor_kind == v.anchor.kind
+
+
+def test_served_aci_alpha_changes_the_90_band(engine):
+    base = engine.value("INE001A07011", AS_OF, 5.0)
+    try:
+        engine.aci_alpha = 0.02
+        wide = engine.value("INE001A07011", AS_OF, 5.0)
+    finally:
+        engine.aci_alpha = None
+    assert wide.quantiles["yield"][0.95] - wide.quantiles["yield"][0.05] > base.quantiles["yield"][0.95] - base.quantiles["yield"][0.05]
+
+
+def test_aci_alpha_persists_with_artifacts(engine, tiny_store, tmp_path):
+    engine.aci_alpha = 0.07
+    try:
+        engine.save(tmp_path / "a")
+        assert Engine.from_artifacts(tmp_path / "a", tiny_store).aci_alpha == 0.07
+    finally:
+        engine.aci_alpha = None

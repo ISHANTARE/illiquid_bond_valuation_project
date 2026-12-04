@@ -33,10 +33,10 @@ from bondval.model.peer import PeerIndex, peer_inputs, tenor_buckets
 
 @dataclass
 class BacktestConfig:
-    test_start: date = date(2022, 1, 1)
-    test_end: date = date(2026, 11, 30)
+    test_start: date | None = None  # None: first month after a warm-up of min(12, half the data span) months
+    test_end: date | None = None  # None: the last print date
     retrain_months: int = 3
-    calib_months: int = 1
+    calib_months: int = 3
     illiquid_min_days: int = 7
     fast: bool = False
     max_train_rows: int | None = None
@@ -49,6 +49,14 @@ def month_starts(a: date, b: date) -> list[date]:
         out.append(m)
         m = add_months(m, 1)
     return out
+
+
+def resolve_window(store: MarketStore, cfg: BacktestConfig) -> tuple[date, date]:
+    """Test window: explicit dates, else derived from the data so any date range works out of the box."""
+    first = date(store.first_date.year, store.first_date.month, 1)
+    span = (store.last_date.year - first.year) * 12 + store.last_date.month - first.month + 1
+    start = cfg.test_start or add_months(first, min(12, span // 2))
+    return start, cfg.test_end or store.last_date
 
 
 def _terms_table(store: MarketStore) -> dict[str, BondTerms]:
@@ -107,7 +115,8 @@ def run_backtest(store: MarketStore, cfg: BacktestConfig, peer: PeerIndex | None
     gbm: GbmBundle | None = None
     folds, parts = [], []
     max_train_date = None
-    for k, M in enumerate(month_starts(cfg.test_start, cfg.test_end)):
+    test_start, test_end = resolve_window(store, cfg)
+    for k, M in enumerate(month_starts(test_start, test_end)):
         calib_start = add_months(M, -cfg.calib_months)
         next_m = add_months(M, 1)
         retrained = gbm is None or k % cfg.retrain_months == 0
@@ -121,7 +130,7 @@ def run_backtest(store: MarketStore, cfg: BacktestConfig, peer: PeerIndex | None
             gbm.fit(X.iloc[tr], y[tr], fast=cfg.fast)
             max_train_date = dates[tr].max()
         cal = np.flatnonzero(finite & (ords >= calib_start.toordinal()) & (ords < M.toordinal()))
-        test = np.flatnonzero(finite & illiquid & (ords >= M.toordinal()) & (ords < next_m.toordinal()) & (ords <= cfg.test_end.toordinal()))
+        test = np.flatnonzero(finite & illiquid & (ords >= M.toordinal()) & (ords < next_m.toordinal()) & (ords <= test_end.toordinal()))
         if len(cal) == 0 or len(test) == 0:
             continue
         cqr = MondrianCQR()
@@ -151,6 +160,7 @@ def run_backtest(store: MarketStore, cfg: BacktestConfig, peer: PeerIndex | None
 
     if keep is not None and gbm is not None:
         keep["gbm"] = gbm
+        keep["aci_alpha"] = aci.alpha
     res = pd.concat(parts, ignore_index=True) if parts else pd.DataFrame()
     res.attrs["folds"] = folds
     res.attrs["config"] = asdict(cfg)
@@ -210,10 +220,12 @@ def _fold_frame(store, test, q, a, info, groups, anchor_t, point, qa, flags, cov
     df["base_last_price_yield"] = base_lp_yield
     for j, al in enumerate(QUANTILES):
         df[f"q_price_{al:.2f}"] = qp[:, j]
+    df["covered_price_90"] = (df["q_price_0.05"] <= df["actual_price"]) & (df["actual_price"] <= df["q_price_0.95"])
     return df
 
 
-def train_serving(store: MarketStore, cfg: BacktestConfig, out_dir, peer: PeerIndex | None = None, gbm: GbmBundle | None = None):
+def train_serving(store: MarketStore, cfg: BacktestConfig, out_dir, peer: PeerIndex | None = None, gbm: GbmBundle | None = None,
+                  aci_alpha: float | None = None):
     """Serving artifacts: GBM on all prints before the last calibration window, CQR on that window
     (the most recent ``calib_months`` of data). Saved for ``value``, ``bench`` and ``serve``.
     With ``gbm`` given (fast mode), that model is reused and only the CQR is refitted on the latest
@@ -235,5 +247,6 @@ def train_serving(store: MarketStore, cfg: BacktestConfig, out_dir, peer: PeerIn
         cqr = MondrianCQR()
         cqr.fit(gbm.predict_quantiles(Xc), yc, cqr_groups(qc, ac))
     engine = Engine(store, peer, gbm, cqr)
+    engine.aci_alpha = aci_alpha  # the walk-forward ACI state at the end of the backtest
     engine.save(out_dir)
     return engine

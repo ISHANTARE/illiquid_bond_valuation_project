@@ -5,7 +5,8 @@ conformity score of a calibration point is ``max(q_lo - r, r - q_hi)``; the inte
 ``Qhat = the ceil((n+1)(1-alpha))-th smallest score``. Under exchangeability between calibration
 and test points this gives coverage >= 1 - alpha. Mondrian CQR does this separately inside each
 group so each group gets its own guarantee; groups with fewer than MIN_GROUP calibration points
-fall back to their rating bucket, then to the whole calibration set (flagged on the output).
+fall back to their staleness bucket (stale bonds share an error scale whatever their rating), then
+to their rating bucket, then to the whole calibration set (flagged on the output).
 
 Adaptive Conformal Inference (Gibbs & Candes, 2021) adjusts alpha online from realised misses,
 which keeps long-run coverage near target when the market drifts (exchangeability breaks).
@@ -61,12 +62,15 @@ class MondrianCQR:
             for k, g in df.groupby("rb"):
                 if len(g) >= MIN_GROUP:
                     self.scores[(lvl, ("r", k))] = np.sort(g["s"].to_numpy())
+            for k, g in df.groupby("st"):
+                if len(g) >= MIN_GROUP:
+                    self.scores[(lvl, ("s", k))] = np.sort(g["s"].to_numpy())
             for (k1, k2), g in df.groupby(["rb", "st"]):
                 if len(g) >= MIN_GROUP:
                     self.scores[(lvl, ("g", k1, k2))] = np.sort(g["s"].to_numpy())
 
     def _resolve(self, lvl: float, rb: str, st: str) -> tuple[tuple, str]:
-        for key, flag in ((("g", rb, st), "cqr:group"), (("r", rb), "cqr:rating"), (("all",), "cqr:global")):
+        for key, flag in ((("g", rb, st), "cqr:group"), (("s", st), "cqr:staleness"), (("r", rb), "cqr:rating"), (("all",), "cqr:global")):
             if (lvl, key) in self.scores:
                 return key, flag
         raise RuntimeError("MondrianCQR is not fitted")

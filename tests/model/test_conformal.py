@@ -54,9 +54,26 @@ def test_group_fallback_flags():
     m.fit(q, r, g)
     probe = pd.DataFrame({"rating_bucket": ["AAA", "SUBIG", "D"], "staleness": ["0-7", "0-7", "90+"]})
     _, flags = m.apply(q[:3], probe)
-    assert flags == ["cqr:group", "cqr:global", "cqr:global"]
-    probe2 = pd.DataFrame({"rating_bucket": ["AAA"], "staleness": ["90+"]})  # AAA known, (AAA, 90+) not
+    assert flags == ["cqr:group", "cqr:staleness", "cqr:global"]
+    probe2 = pd.DataFrame({"rating_bucket": ["AAA"], "staleness": ["90+"]})  # no 90+ points at all: rating next
     assert m.apply(q[:1], probe2)[1] == ["cqr:rating"]
+
+
+def test_thin_group_falls_back_to_staleness_before_rating():
+    """Stale bonds must borrow the error scale of other stale bonds, not of liquid bonds of the same rating."""
+    q, r, g = _toy(6000, seed=7)
+    g["rating_bucket"] = "AA"
+    g["staleness"] = "0-7"
+    g.loc[: 999, "staleness"] = "90+"
+    g.loc[: 99, "rating_bucket"] = "BBB"  # (BBB, 90+) has 100 points: too thin for its own group
+    r = r.copy()
+    r[:1000] *= 6.0  # stale errors are much larger
+    m = MondrianCQR()
+    m.fit(q, r, g)
+    qa, flags = m.apply(q[:1], pd.DataFrame({"rating_bucket": ["BBB"], "staleness": ["90+"]}))
+    assert flags == ["cqr:staleness"]
+    qb, _ = m.apply(q[:1], pd.DataFrame({"rating_bucket": ["AA"], "staleness": ["0-7"]}))
+    assert qa[0, 6] - qa[0, 0] > qb[0, 6] - qb[0, 0]
 
 
 def test_nesting_and_median_inside():

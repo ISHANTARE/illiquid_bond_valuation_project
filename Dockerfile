@@ -7,7 +7,6 @@ RUN apt-get update \
 COPY --from=ghcr.io/astral-sh/uv:0.10.9 /uv /bin/uv
 
 ENV UV_LINK_MODE=copy \
-    UV_COMPILE_BYTECODE=1 \
     UV_PYTHON_DOWNLOADS=never \
     MPLBACKEND=Agg \
     NUMBA_CACHE_DIR=/tmp/numba

@@ -5,6 +5,8 @@ import pandas as pd
 import pytest
 
 from bondval.core.curve import CurveBook
+from bondval.core.pricing import clean_price, yield_from_clean
+from bondval.core.schedule import BondTerms
 from bondval.data.prints import SIZE_BUCKETS, build_prints, size_bucket
 
 
@@ -57,15 +59,20 @@ def test_value_weighted_yield():
     )
     p, _ = build_prints(tr, CONV, _curves())
     retail = p[p["bucket"] == "retail"].iloc[0]
-    assert retail["yield"] == pytest.approx((0.09 * 1 + 0.10 * 3) / 4)
+    assert retail["yield_reported"] == pytest.approx((0.09 * 1 + 0.10 * 3) / 4)
     assert retail["price"] == pytest.approx((100.2 * 1 + 99.8 * 3) / 4)
+    # the print's yield is the one implied by its (exact) price under the bond's own conventions
+    assert retail["yield"] == pytest.approx(yield_from_clean(TERMS_A, date(2026, 3, 3), retail["price"]), abs=1e-10)
     assert retail["n_trades"] == 2 and retail["value_lakh"] == 4.0
     assert set(p["bucket"]) == {"retail", "mid"}
     assert retail["date"] == date(2026, 3, 2) and retail["settle"] == date(2026, 3, 3)
 
 
+TERMS_A = BondTerms("INE001A07011", 0.09, 1, date(2031, 3, 2))
+
+
 def test_spread_bp_sign_and_units():
-    tr = pd.DataFrame([_trade("INE001A07011", "2026-03-02 10:00", 1.0, 9.0)])
+    tr = pd.DataFrame([_trade("INE001A07011", "2026-03-02 10:00", 1.0, 9.0, clean_price(TERMS_A, date(2026, 3, 3), 0.09))])
     p, _ = build_prints(tr, CONV, _curves(0.07))
     row = p.iloc[0]
     assert row["spread_bp"] == pytest.approx(200.0)
@@ -99,3 +106,19 @@ def test_call_workout_from_put_call_date():
     p, _ = build_prints(tr, CONV, _curves())
     assert p.iloc[0]["workout"] == date(2028, 3, 2) and p.iloc[0]["yield_type"] == "YTC"
     assert np.isfinite(p.iloc[0]["spread_bp"])
+
+
+def test_rounded_reported_yield_is_replaced_by_price_implied_yield():
+    """NSE sometimes prints a yield rounded to whole percent while the price is exact."""
+    px = clean_price(TERMS_A, date(2026, 3, 3), 0.0937)
+    p, _ = build_prints(pd.DataFrame([_trade("INE001A07011", "2026-03-02 10:00", 1.0, 9.0, px)]), CONV, _curves(0.07))
+    row = p.iloc[0]
+    assert row["yield_reported"] == pytest.approx(0.09)
+    assert row["yield"] == pytest.approx(0.0937, abs=1e-10)
+    assert row["spread_bp"] == pytest.approx(237.0, abs=1e-6)
+
+
+def test_unsolvable_price_is_dropped_and_counted():
+    tr = pd.DataFrame([_trade("INE001A07011", "2026-03-02 10:00", 1.0, 9.0, 1e6)])
+    p, counts = build_prints(tr, CONV, _curves())
+    assert len(p) == 0 and counts["no_implied_yield"] == 1

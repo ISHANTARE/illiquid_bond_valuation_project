@@ -10,6 +10,8 @@ import pandas as pd
 import pytest
 
 from bondval.core.curve import CurveBook
+from bondval.core.pricing import clean_price
+from bondval.core.schedule import BondTerms
 from bondval.data.ratings import RatingBook, issuer_key, notch
 from bondval.data.store import MarketStore
 
@@ -77,7 +79,8 @@ def make_tiny_tables(seed: int = 11):
                 tenor = (m - settle).days / 365.25
                 curve = 0.066 + 0.00002 * days.index(d) + 0.003 * np.log1p(tenor)
                 prints.append(dict(isin=i, date=d, bucket=bucket, n_trades=3, value_lakh=5.0 if bucket == "retail" else 500.0,
-                                   yield_=curve + s / 1e4, price=100.0, settle=settle, workout=m, tenor_years=tenor,
+                                   yield_=curve + s / 1e4, price=clean_price(BondTerms(i, c / 100, f, m), settle, curve + s / 1e4),
+                                   settle=settle, workout=m, tenor_years=tenor,
                                    curve_rate=curve, spread_bp=s, yield_type="YTM", price_status="ok"))
     prints = pd.DataFrame(prints).rename(columns={"yield_": "yield"})
 

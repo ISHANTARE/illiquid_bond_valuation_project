@@ -56,7 +56,8 @@ def _backtest(args: argparse.Namespace) -> int:
     results = run_backtest(store, cfg, peer=peer, keep=keep)
     out = Path(args.out)
     report = write_report(results, store, cfg, out)
-    train_serving(store, cfg, out / "artifacts", peer=peer, gbm=keep.get("gbm") if cfg.fast else None)
+    train_serving(store, cfg, out / "artifacts", peer=peer, gbm=keep.get("gbm") if cfg.fast else None,
+                  aci_alpha=keep.get("aci_alpha") if cfg.aci else None)
     h = json.loads((out / "headline.json").read_text(encoding="utf-8"))
     keys = ("test_prints", "cov50", "cov80", "cov90", "cov90_aci", "width90_median_bp", "mae_model_bp", "mae_last_spread_bp", "mae_last_price_yield_bp", "mae_model_price", "mae_last_price")
     print(json.dumps({k: h[k] for k in keys} | {"report": str(report), "seconds": round(time.time() - t0, 1)}, indent=2, default=str))
