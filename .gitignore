@@ -1,0 +1,25 @@
+# Raw market data: never committed (licensing, size). Rebuild with `bondval build`.
+BricsOnlineNSEIndia/
+CF-CRD-*.csv
+data/raw/
+data/processed/
+data/RestructuringDetails_*.xlsx
+*.pdf
+
+# Generated outputs
+reports/full/
+reports/fast/
+
+# Python / tooling
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.hypothesis/
+.ruff_cache/
+build/
+dist/
+
+# Agent scratch
+.superpowers/
