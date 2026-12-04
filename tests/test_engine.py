@@ -177,3 +177,20 @@ def test_aci_alpha_persists_with_artifacts(engine, tiny_store, tmp_path):
         assert Engine.from_artifacts(tmp_path / "a", tiny_store).aci_alpha == 0.07
     finally:
         engine.aci_alpha = None
+
+
+def test_flags_price_when_latest_print_did_not_fit_conventions(engine, tiny_store):
+    p = tiny_store.prints
+    p["yield_source"] = "price"
+    last = p.index[(p["isin"] == "INE001A07011") & (p["date"] < AS_OF)][-1]
+    p.loc[last, "yield_source"] = "nse"
+    try:
+        assert "price_conventions_unverified" in engine.value("INE001A07011", AS_OF, 5.0).flags
+        assert "price_conventions_unverified" not in engine.value("INE002B07011", AS_OF, 5.0).flags
+    finally:
+        del p["yield_source"]
+
+
+def test_peer_only_valuation_is_flagged_low_confidence(engine):
+    assert "low_confidence" in engine.value("INE004D07011", AS_OF, 5.0).flags
+    assert "low_confidence" not in engine.value("INE001A07011", AS_OF, 5.0).flags

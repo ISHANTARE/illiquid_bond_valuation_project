@@ -218,6 +218,8 @@ class Engine:
             last = own.iloc[-1] if len(own) else None
         else:
             last = last_prints.loc[isin] if isin in last_prints.index else None
+        if last is not None and "yield_source" in last.index and last["yield_source"] == "nse":
+            flags.append("price_conventions_unverified")  # our inferred conventions did not reproduce NSE's latest print
         if last is not None and last["yield_type"] in ("YTC", "YTP") and settle < last["workout"] < terms.maturity:
             workout, workout_type = last["workout"], str(last["yield_type"])
             flags.append("call_workout")
@@ -269,6 +271,8 @@ class Engine:
         top = sorted(zip(FEATURES, contrib.tolist()), key=lambda t: -abs(t[1]))[:5]
 
         flags += [f"anchor:{anchor.kind}", cqr_flags[0]]
+        if anchor.kind == "peer":
+            flags.append("low_confidence")  # no trades of this bond or issuer: the range is wide by design
         if rating.source.startswith("snapshot"):
             flags.append("rating_snapshot")
         elif rating.source == "unknown":

@@ -115,6 +115,8 @@ function renderValuation(v, ref) {
   if (v.flags.includes("approx_conventions")) notes.push("NSE's published prices for this bond match our coupon schedule to within ₹0.10, not exactly.");
   if (v.flags.includes("terms_from_nsdl")) notes.push("Coupon terms come from NSDL because the bond has no trade history to check them against.");
   if (v.flags.includes("cqr:global")) notes.push("Few comparable errors to calibrate on, so the range uses the whole market's errors.");
+  if (v.flags.includes("low_confidence")) notes.push("Low confidence: neither this bond nor its issuer has usable trades, so the price comes from similar bonds and the range is wide.");
+  if (v.flags.includes("price_conventions_unverified")) notes.push("NSE's latest price and yield for this bond don't match our inferred coupon schedule, so treat the ₹ figures with care; the yield and spread are unaffected.");
   $("flags").textContent = notes.join(" ");
 
   const tb = $("comps").tBodies[0];

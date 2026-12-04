@@ -38,24 +38,34 @@ Other targets:
 
 | command | what it does |
 |---|---|
-| `make test` | 220+ tests: unit, invariants, property-based (Hypothesis), leakage poisoning, ingest edge cases |
+| `make test` | 240+ tests: unit, invariants, property-based (Hypothesis), leakage poisoning, ingest edge cases |
+| `make verify` | independent re-derivation of data and calculations on the raw files → `docs/verification.md` |
 | `make serve` | FastAPI service + valuation UI at http://127.0.0.1:8000 (run `make run` first) |
 | `make bench` | kernel throughput, batch valuation, single and API latency → `docs/benchmarks.md` |
 | `make build` | rebuild `data/processed` from raw files (raw data is not in git: see [data/SOURCES.md](data/SOURCES.md)) |
-| `make full` | the full 2022–2026 walk-forward backtest on all data (about 40 min) |
+| `make full` | the full 2022–2026 walk-forward backtest on all data (about 15 min on 16 threads) |
 
 ## Results (full walk-forward run, 2022-01 → 2026-11)
 
-The test set is 65,549 prints of bonds that had not traded for ≥ 7 days. Each print is valued at the start of its day using only earlier data.
+The test set is 66,467 prints of bonds that had not traded for ≥ 7 days. Each print is valued at the start of its day using only earlier data. Bracketed figures are 95% intervals.
 
 | | value |
 |---|---|
-| 90% range coverage | 0.886 [0.883, 0.888]; with ACI 0.899 [0.896, 0.901] |
-| 80% / 50% coverage | 0.781 / 0.483 |
-| MAE in bp of yield (vs last spread / last price / peer median) | **24.17** (26.47 / 78.31 / 61.34) |
-| MAE in ₹ per ₹100 (vs last price) | **0.718** (0.782) |
+| 90% range coverage | 0.892 [0.890, 0.895] (day-clustered bootstrap [0.888, 0.897]); with ACI 0.899 |
+| 80% / 50% coverage | 0.792 / 0.496 |
+| 90% coverage of the ₹ range | 0.894 where our inferred conventions reproduce NSE's price–yield pair (86% of prints); 0.866 overall |
+| MAE in bp of yield, on the 59,996 prints where every baseline exists | **24.35** vs last spread 26.51, peer median 61.44, last price 77.41 |
+| paired gain vs last spread | −2.16 bp [−2.34, −1.97]; the model is closer on 55% of prints |
+| MAE in bp, all test prints (incl. never-traded bonds) | 30.81 (median 11.83) |
+| MAE in ₹ per ₹100 | **0.709** vs last price 0.772 |
 
-The full report, with per-year, per-rating-source, staleness and ticket breakdowns and the rating-leakage audit, is in [docs/results/full/report.md](docs/results/full/report.md). Benchmarks are in [docs/benchmarks.md](docs/benchmarks.md).
+Where to read more:
+- [docs/results/full/report.md](docs/results/full/report.md): the full report, with per-year, per-rating-source, staleness, ticket and Mondrian-group breakdowns and the rating-leakage audit.
+- [docs/verification.md](docs/verification.md): independent re-derivation of the data and calculations.
+- [docs/results/sensitivity.md](docs/results/sensitivity.md): sensitivity to the anchor's tuning constant.
+- [docs/benchmarks.md](docs/benchmarks.md): speed.
+
+Known limits are stated in [SUBMISSION.md](SUBMISSION.md) §4 and §7. Conventions are inferred from each bond's latest trades, 18% of trades with unreconcilable conventions are excluded, and older ratings partly come from today's NSDL snapshot.
 
 ## How it works
 

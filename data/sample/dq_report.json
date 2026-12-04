@@ -47,6 +47,7 @@
     "minor_workout": 2318,
     "tenor<=0": 223,
     "no_implied_yield": 606,
+    "convention_mismatch": 50063,
     "no_curve": 0,
     "prints_out": 269577,
     "isins": 7931,
@@ -146,7 +147,7 @@
       }
     }
   },
-  "build_seconds": 124.1,
+  "build_seconds": 140.1,
   "sample": {
     "from": "2025-07-01",
     "prints": 140926,

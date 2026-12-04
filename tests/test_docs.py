@@ -26,7 +26,7 @@ def _body(md: str) -> str:
 
 
 def test_submission_word_limit():
-    words = re.findall(r"\S+", _body(_submission()))
+    words = re.findall(r"\S+", _submission())  # whole file, header included
     assert len(words) <= 800, len(words)
 
 
