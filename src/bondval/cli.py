@@ -76,6 +76,14 @@ def _report(args: argparse.Namespace) -> int:
     return 0
 
 
+def _bench(args: argparse.Namespace) -> int:
+    from bondval.bench import run_bench, write_benchmarks_md
+
+    r = run_bench(Path(args.data), Path(args.artifacts), n_kernel=args.n_kernel, n_single=args.n_single, n_api=args.n_api)
+    print(write_benchmarks_md(r, Path(args.out)).read_text(encoding="utf-8"))
+    return 0
+
+
 def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="bondval", description="Illiquid Indian corporate bond valuation")
     sub = p.add_subparsers(dest="command", required=True)
@@ -113,8 +121,16 @@ def _parser() -> argparse.ArgumentParser:
     rp.add_argument("--data", required=True, help="processed store the backtest ran on")
     rp.set_defaults(func=_report)
 
+    bn = sub.add_parser("bench", help="kernel throughput, batch valuation time, single and API latency")
+    bn.add_argument("--data", required=True)
+    bn.add_argument("--artifacts", required=True)
+    bn.add_argument("--out", default="docs/benchmarks.md")
+    bn.add_argument("--n-kernel", type=int, default=1_000_000)
+    bn.add_argument("--n-single", type=int, default=1000)
+    bn.add_argument("--n-api", type=int, default=500)
+    bn.set_defaults(func=_bench)
+
     for name, help_ in [
-        ("bench", "performance benchmarks"),
         ("serve", "run the FastAPI service and UI"),
     ]:
         sp = sub.add_parser(name, help=help_)

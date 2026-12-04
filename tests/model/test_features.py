@@ -79,3 +79,11 @@ def test_own_spread_history_features(tiny_store, built):
     peer = PeerIndex.build(peer_inputs(tiny_store))
     lvl = peer.level(q["rb"].iloc[i], tenor_bucket(q["tenor_years"].iloc[i]), d)
     assert X["anchor_minus_peer_bp"].iloc[i] == pytest.approx(a["anchor_bp"].iloc[i] - lvl)
+
+
+def test_single_row_fast_path_equals_batch(tiny_store, built):
+    q, a, X = built
+    peer = PeerIndex.build(peer_inputs(tiny_store))
+    for i in (0, 7, 40, len(q) - 1):
+        one = build_features(tiny_store, peer, q.iloc[[i]].reset_index(drop=True), a.iloc[[i]].reset_index(drop=True))
+        pd.testing.assert_frame_equal(one.reset_index(drop=True), X.iloc[[i]].reset_index(drop=True), check_categorical=True)

@@ -178,7 +178,8 @@ class Engine:
         return BondTerms(isin, float(cpn) / 100.0, int(freq), pd.Timestamp(mat).date()), ["terms_from_nsdl"]
 
     # -- valuation
-    def value(self, isin, as_of, ticket_lakh) -> Valuation | Unpriceable:
+    def _context(self, isin, as_of, ticket_lakh, view=None, last_prints: pd.DataFrame | None = None):
+        """Input checks shared by ``value`` and ``value_batch``: an Unpriceable or the pricing context."""
         if not _finite_positive(ticket_lakh):
             return Unpriceable("invalid_ticket")
         if isinstance(as_of, datetime):
@@ -199,17 +200,31 @@ class Engine:
             return Unpriceable("matured")
         if as_of <= self.store.first_date or as_of > self.store.last_date + timedelta(days=MAX_DATA_AGE_DAYS):
             return Unpriceable("as_of_out_of_range")
-        view = self.store.as_of(as_of)
+        view = view or self.store.as_of(as_of)
         try:
             curve = view.curve
         except NoCurveError:
             return Unpriceable("no_curve")
-
         workout, workout_type = terms.maturity, "YTC" if terms.perpetual else "YTM"
-        own = view.prints[view.prints["isin"] == isin]
-        if len(own) and own["yield_type"].iloc[-1] in ("YTC", "YTP") and settle < own["workout"].iloc[-1] < terms.maturity:
-            workout, workout_type = own["workout"].iloc[-1], str(own["yield_type"].iloc[-1])
+        if last_prints is None:
+            own = view.prints[view.prints["isin"] == isin]
+            last = own.iloc[-1] if len(own) else None
+        else:
+            last = last_prints.loc[isin] if isin in last_prints.index else None
+        if last is not None and last["yield_type"] in ("YTC", "YTP") and settle < last["workout"] < terms.maturity:
+            workout, workout_type = last["workout"], str(last["yield_type"])
             flags.append("call_workout")
+        return dict(as_of=as_of, terms=terms, flags=flags, settle=settle, workout=workout, workout_type=workout_type, view=view, curve=curve)
+
+    def value_batch(self, isins, as_of: date, ticket_lakh: float) -> pd.DataFrame:
+        """Vectorised valuation of many bonds (see ``_value_batch``)."""
+        return _value_batch(self, list(isins), as_of, ticket_lakh)
+
+    def value(self, isin, as_of, ticket_lakh) -> Valuation | Unpriceable:
+        ctx = self._context(isin, as_of, ticket_lakh)
+        if isinstance(ctx, Unpriceable):
+            return ctx
+        as_of, terms, flags, settle, workout, workout_type, view, curve = (ctx[k] for k in ("as_of", "terms", "flags", "settle", "workout", "workout_type", "view", "curve"))
         tenor = (workout - settle).days / 365.25
         curve_rate = float(curve.rate(tenor))
         rating = view.rating(isin)
@@ -221,7 +236,8 @@ class Engine:
             return Unpriceable("no_peer_data")
 
         q = pd.DataFrame([dict(isin=isin, date=as_of, bucket=bucket, tenor_years=tenor, workout_type=workout_type, ticket_lakh=float(ticket_lakh))])
-        q = add_ratings(self.store, q)
+        q = q.assign(grade=[rating.grade], rating_notch=pd.array([rating.notch], dtype="Int64"), rating_source=[rating.source],
+                     days_since_action=pd.array([rating.days_since_action], dtype="Int64"), last_action=[rating.last_action], rb=[rb])
         a = pd.DataFrame({"anchor_kind": [anchor.kind], "anchor_bp": [anchor.spread_bp],
                           "anchor_age": pd.array([anchor.age_days], dtype="Int64"), "anchor_n_sources": [len(anchor.sources)],
                           "anchor_move_bp": [anchor.move_bp], "anchor_same_bucket": [np.nan if anchor.same_bucket is None else float(anchor.same_bucket)]})
@@ -294,3 +310,70 @@ def to_jsonable(v: Valuation | Unpriceable) -> dict:
     out["rating"] = {"grade": v.rating.grade, "notch": v.rating.notch, "source": v.rating.source,
                      "days_since_action": v.rating.days_since_action, "last_action": v.rating.last_action}
     return out
+
+
+def _simple_flag(terms: BondTerms, rows: list[tuple[float, float]]) -> bool:
+    if terms.yield_basis == "simple":
+        return True
+    if terms.yield_basis == "compound":
+        return False
+    return len(rows) == 1 and rows[0][0] <= 1.0
+
+
+def _value_batch(self: Engine, isins, as_of: date, ticket_lakh: float) -> pd.DataFrame:
+    """Vectorised valuation of many bonds as of one date for one ticket size (Numba pricing).
+
+    Same rules as ``Engine.value``; returns one row per ISIN with ``status`` "ok" or the refusal
+    reason, plus spread/yield/clean price, the 5%/95% price quantiles and the anchor kind.
+    """
+    from bondval.core.kernels import dirty_price_batch, pack_cashflows
+    from bondval.core.schedule import cashflows
+
+    view = self.store.as_of(as_of)
+    last = view.prints.groupby("isin", sort=False).tail(1).set_index("isin")[["yield_type", "workout"]]
+    ctxs = [self._context(i, as_of, ticket_lakh, view=view, last_prints=last) for i in isins]
+    out = pd.DataFrame({"isin": list(isins), "status": [c.reason if isinstance(c, Unpriceable) else "ok" for c in ctxs]})
+    ok = [k for k, c in enumerate(ctxs) if not isinstance(c, Unpriceable)]
+    for col in ("spread_bp", "yield", "clean_price", "price_q05", "price_q95", "anchor_bp"):
+        out[col] = np.nan
+    out["anchor_kind"] = None
+    if not ok:
+        return out
+    C = [ctxs[k] for k in ok]
+    settle = C[0]["settle"]
+    tenors = np.array([(c["workout"] - settle).days / 365.25 for c in C])
+    curve_rate = np.asarray(C[0]["curve"].rate(tenors), dtype=float)
+    bucket = size_bucket(float(ticket_lakh))
+    q = pd.DataFrame({"isin": [isins[k] for k in ok], "date": [C[0]["as_of"]] * len(ok), "bucket": bucket, "tenor_years": tenors,
+                      "workout_type": [c["workout_type"] for c in C], "ticket_lakh": float(ticket_lakh)})
+    q = add_ratings(self.store, q)
+    a = compute_anchors(self.store, self.peer, q)
+    X = build_features(self.store, self.peer, q, a)
+    qa, _ = self.cqr.apply(self.gbm.predict_quantiles(X), cqr_groups(q, a))
+    anchor = a["anchor_bp"].to_numpy(dtype=float)
+    spread = anchor + self.gbm.predict_point(X)
+    y = curve_rate + spread / 1e4
+    y05, y95 = curve_rate + (anchor + qa[:, 0]) / 1e4, curve_rate + (anchor + qa[:, 6]) / 1e4
+
+    rows, acc, simple = [], np.zeros(len(C)), np.zeros(len(C), dtype=bool)
+    for j, c in enumerate(C):
+        t = c["terms"]
+        wk = None if c["workout"] == t.maturity else c["workout"]
+        r = [((d - settle).days / 365.0, amt) for d, amt in cashflows(t, settle, wk)]
+        rows.append(r)
+        simple[j] = _simple_flag(t, r)
+        acc[j] = accrued(t, settle)
+    T, CF, _ = pack_cashflows(rows)
+    price = lambda yy: dirty_price_batch(T, CF, simple, np.ascontiguousarray(yy, dtype=float)) - acc  # noqa: E731
+    finite = np.isfinite(anchor)
+    idx = np.asarray(ok)
+    out.loc[idx[~finite], "status"] = "no_peer_data"
+    out.loc[idx, "spread_bp"] = np.where(finite, spread, np.nan)
+    out.loc[idx, "yield"] = np.where(finite, y, np.nan)
+    out.loc[idx, "clean_price"] = np.where(finite, price(np.nan_to_num(y)), np.nan)
+    out.loc[idx, "price_q05"] = np.where(finite, price(np.nan_to_num(y95)), np.nan)
+    out.loc[idx, "price_q95"] = np.where(finite, price(np.nan_to_num(y05)), np.nan)
+    out.loc[idx, "anchor_bp"] = anchor
+    out.loc[idx, "anchor_kind"] = a["anchor_kind"].to_numpy()
+    return out
+

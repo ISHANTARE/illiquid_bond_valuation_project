@@ -35,6 +35,7 @@ FIXED_CATEGORIES: dict[str, list[str]] = {
 CATEGORICAL = ("anchor_kind", "rating_source", "rating_bucket", "workout_type", "sector", "issuer_nature", "bucket")
 WINDOW_DAYS = 30
 VOL_WINDOW_DAYS = 90
+SMALL = 32  # queries up to this size use per-key array lookups instead of merge_asof (single valuations)
 
 
 def queries_from_prints(prints: pd.DataFrame) -> pd.DataFrame:
@@ -64,6 +65,31 @@ def _ords(dates) -> np.ndarray:
     return to_ords(dates)
 
 
+def _keyed(store: MarketStore, name: str, table: pd.DataFrame, keycol: str, cols: list[str]) -> dict:
+    """Cached {key: (sorted ords, {col: values})} view of a lookup table, for small queries."""
+    ck = (name, "keyed")
+    d = store.cache.get(ck)
+    if d is None:
+        t = table.sort_values([keycol, "ord"], kind="stable")
+        d = {k: (g["ord"].to_numpy(), {c: g[c].to_numpy(dtype=float) for c in cols}) for k, g in t.groupby(keycol, sort=False)}
+        store.cache[ck] = d
+    return d
+
+
+def _asof_small(d: dict, keys, ords: np.ndarray, cols: list[str]) -> dict[str, np.ndarray]:
+    """Latest row strictly before each ord, per key (same semantics as merge_asof(allow_exact_matches=False))."""
+    out = {c: np.full(len(ords), np.nan) for c in cols}
+    for j, (k, o) in enumerate(zip(keys, ords)):
+        e = d.get(k)
+        if e is None:
+            continue
+        i = int(np.searchsorted(e[0], o, side="left")) - 1
+        if i >= 0:
+            for c in cols:
+                out[c][j] = e[1][c][i]
+    return out
+
+
 def _window_counts(store: MarketStore, keys_q: np.ndarray, ords_q: np.ndarray, by_issuer: bool) -> np.ndarray:
     """Sum of n_trades over prints with date in [d - WINDOW_DAYS, d) for each query key."""
     ck = ("window_counts", by_issuer)
@@ -76,6 +102,12 @@ def _window_counts(store: MarketStore, keys_q: np.ndarray, ords_q: np.ndarray, b
         daily["cum"] = daily.groupby("k")["n"].cumsum()
         right = daily[["k", "ord", "cum"]].sort_values("ord", kind="stable")
         store.cache[ck] = right
+
+    if len(keys_q) <= SMALL:
+        d = _keyed(store, f"window_counts_{by_issuer}", right, "k", ["cum"])
+        now = np.nan_to_num(_asof_small(d, keys_q, ords_q, ["cum"])["cum"])
+        then = np.nan_to_num(_asof_small(d, keys_q, ords_q - WINDOW_DAYS, ["cum"])["cum"])
+        return now - then
 
     def cum_before(o: np.ndarray) -> np.ndarray:
         left = pd.DataFrame({"k": keys_q, "ord": o, "row": np.arange(len(o))}).sort_values("ord", kind="stable")
@@ -112,12 +144,18 @@ def _asof(D: pd.DataFrame, isins: np.ndarray, ords: np.ndarray, cols: list[str])
 def _own_history(store: MarketStore, isins: np.ndarray, ords: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Last daily spread change and the std of daily spreads over [d-90, d), both strictly before d."""
     D = _daily_table(store)
-    now = _asof(D, isins, ords, ["s", "prev_s", "c1", "cs", "cs2"])
-    then = _asof(D, isins, ords - VOL_WINDOW_DAYS, ["c1", "cs", "cs2"])
-    change = (now["s"] - now["prev_s"]).to_numpy(dtype=float)
-    n = now["c1"].fillna(0).to_numpy() - then["c1"].fillna(0).to_numpy()
-    sm = now["cs"].fillna(0).to_numpy() - then["cs"].fillna(0).to_numpy()
-    s2 = now["cs2"].fillna(0).to_numpy() - then["cs2"].fillna(0).to_numpy()
+    cols = ["s", "prev_s", "c1", "cs", "cs2"]
+    if len(isins) <= SMALL:
+        d = _keyed(store, "daily_spread_table", D, "isin", cols)
+        now = _asof_small(d, isins, ords, cols)
+        then = _asof_small(d, isins, ords - VOL_WINDOW_DAYS, cols)
+    else:
+        now = {c: v.to_numpy(dtype=float) for c, v in _asof(D, isins, ords, cols)[cols].items()}
+        then = {c: v.to_numpy(dtype=float) for c, v in _asof(D, isins, ords - VOL_WINDOW_DAYS, cols)[cols].items()}
+    change = now["s"] - now["prev_s"]
+    n = np.nan_to_num(now["c1"]) - np.nan_to_num(then["c1"])
+    sm = np.nan_to_num(now["cs"]) - np.nan_to_num(then["cs"])
+    s2 = np.nan_to_num(now["cs2"]) - np.nan_to_num(then["cs2"])
     with np.errstate(invalid="ignore", divide="ignore"):
         var = np.where(n >= 2, s2 / n - (sm / n) ** 2, np.nan)
     return change, np.sqrt(np.clip(var, 0.0, None))
@@ -149,8 +187,12 @@ def build_features(store: MarketStore, peer: PeerIndex, queries: pd.DataFrame, a
 
     last_change, vol90 = _own_history(store, q["isin"].to_numpy(), ords)
     peer_level = peer.levels(rb, tb, dates)
-    sectors = sorted(set(store.bonds["sector"].dropna().astype(str))) + ["UNKNOWN"]
-    natures = sorted(set(store.bonds["issuer_nature"].dropna().astype(str))) + ["UNKNOWN"]
+    cats = store.cache.get("feature_categories")
+    if cats is None:
+        cats = (sorted(set(store.bonds["sector"].dropna().astype(str))) + ["UNKNOWN"],
+                sorted(set(store.bonds["issuer_nature"].dropna().astype(str))) + ["UNKNOWN"])
+        store.cache["feature_categories"] = cats
+    sectors, natures = cats
 
     X = pd.DataFrame(
         {

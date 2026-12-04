@@ -141,3 +141,20 @@ def test_cli_value_many_isins(engine, tiny_store, tmp_path, capsys):
     rc = main(["value", "INE002B07011", "INE001A07011", "--as-of", "2025-06-11", "--ticket", "5", "--data", str(tmp_path / "data"), "--artifacts", str(tmp_path / "art")])
     out = json.loads(capsys.readouterr().out)
     assert rc == 0 and [o["isin"] for o in out] == ["INE002B07011", "INE001A07011"]
+
+
+def test_value_batch_equals_scalar(engine, tiny_store):
+    isins = list(tiny_store.bonds.index) + ["INE999Z07999"]
+    df = engine.value_batch(isins, AS_OF, 25.0)
+    assert list(df["isin"]) == isins
+    for r in df.itertuples(index=False):
+        v = engine.value(r.isin, AS_OF, 25.0)
+        if isinstance(v, Unpriceable):
+            assert r.status == v.reason
+            continue
+        assert r.status == "ok"
+        assert r.spread_bp == pytest.approx(v.spread_bp, abs=1e-9)
+        assert r.clean_price == pytest.approx(v.clean_price, abs=1e-8)
+        assert r.price_q05 == pytest.approx(v.quantiles["price"][0.05], abs=1e-8)
+        assert r.price_q95 == pytest.approx(v.quantiles["price"][0.95], abs=1e-8)
+        assert r.anchor_kind == v.anchor.kind
