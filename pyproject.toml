@@ -36,4 +36,5 @@ packages = ["src/bondval"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["tests"]
 addopts = "-ra --import-mode=importlib"

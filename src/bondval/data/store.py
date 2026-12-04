@@ -1,0 +1,103 @@
+"""Processed market store and the as-of view through which every model reads market data.
+
+``MarketStore.as_of(d)`` returns a ``MarketView`` that exposes only prints dated before ``d``,
+the latest FBIL curve dated before ``d``, and ratings from events dated before ``d``. Feature
+builders, the peer index, calibration and explanations all go through it, which makes
+look-ahead impossible by construction (tests/test_leakage.py poisons the future to prove it).
+
+Static reference data (NSDL terms, inferred coupon conventions) is not market information and is
+shared across dates; the NSDL rating *snapshot* is the one exception and is flagged as such.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+from datetime import date, timedelta
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+from bondval.core.curve import CurveBook, ParCurve
+from bondval.data.ratings import RatingBook, RatingInfo
+
+
+def _ords(dates) -> np.ndarray:
+    return np.fromiter((d.toordinal() for d in dates), dtype=np.int64, count=len(dates))
+
+
+class MarketStore:
+    def __init__(self, prints: pd.DataFrame, bonds: pd.DataFrame, ratings: RatingBook, curves: CurveBook, dq: dict) -> None:
+        p = prints.copy()
+        p["date"] = [pd.Timestamp(x).date() for x in p["date"]]
+        self.prints = p.sort_values(["date", "isin", "bucket"], kind="stable").reset_index(drop=True)
+        self._ords = _ords(self.prints["date"].tolist())
+        self.bonds = bonds if bonds.index.name == "isin" else bonds.set_index("isin", drop=False)
+        self.bonds.index.name = "isin"
+        self.ratings = ratings
+        self.curves = curves
+        self.dq = dq
+
+    @property
+    def first_date(self) -> date:
+        return self.prints["date"].iloc[0]
+
+    @property
+    def last_date(self) -> date:
+        return self.prints["date"].iloc[-1]
+
+    def n_before(self, d: date) -> int:
+        return int(np.searchsorted(self._ords, d.toordinal(), side="left"))
+
+    def as_of(self, d: date) -> MarketView:
+        return MarketView(self, d)
+
+    def save(self, out_dir: Path) -> None:
+        out = Path(out_dir)
+        out.mkdir(parents=True, exist_ok=True)
+        self.prints.to_parquet(out / "prints.parquet", index=False)
+        self.bonds.reset_index(drop=True).to_parquet(out / "bonds.parquet", index=False)
+        self.ratings.events.to_parquet(out / "rating_events.parquet", index=False)
+        self.curves.df.to_parquet(out / "curves.parquet", index=False)
+        (out / "dq_report.json").write_text(json.dumps(self.dq, indent=2, default=str))
+
+    @classmethod
+    def load(cls, data_dir: Path) -> MarketStore:
+        d = Path(data_dir)
+        prints = pd.read_parquet(d / "prints.parquet")
+        for c in ("date", "settle", "workout"):
+            if c in prints.columns:
+                prints[c] = [pd.Timestamp(x).date() for x in prints[c]]
+        bonds = pd.read_parquet(d / "bonds.parquet").set_index("isin", drop=False)
+        events = pd.read_parquet(d / "rating_events.parquet")
+        events["rating_date"] = [pd.Timestamp(x).date() for x in events["rating_date"]]
+        curves = pd.read_parquet(d / "curves.parquet")
+        dq = json.loads((d / "dq_report.json").read_text())
+        return cls(prints, bonds, RatingBook(events, bonds), CurveBook(curves), dq)
+
+
+@dataclass
+class MarketView:
+    store: MarketStore
+    d: date
+    _n: int = field(init=False)
+
+    def __post_init__(self) -> None:
+        self._n = self.store.n_before(self.d)
+
+    @property
+    def prints(self) -> pd.DataFrame:
+        return self.store.prints.iloc[: self._n]
+
+    @property
+    def curve(self) -> ParCurve:
+        return self.store.curves.on_or_before(self.d - timedelta(days=1))
+
+    def rating(self, isin: str) -> RatingInfo:
+        return self.store.ratings.rating_as_of(isin, self.d)
+
+    def bond(self, isin: str) -> pd.Series | None:
+        if isin in self.store.bonds.index:
+            return self.store.bonds.loc[isin]
+        return None
