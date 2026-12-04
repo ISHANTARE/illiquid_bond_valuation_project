@@ -30,7 +30,14 @@ docker run --rm bondval
 - Values three demo bonds as of 4 Dec 2026 and prints JSON: LIC Housing 7.73% 2027, a Navi Finserv monthly-coupon retail NCD and Reliance 7.79% 2033.
 
 It takes about 45 s natively on a 16-thread laptop. CI builds the Docker image and runs it against the 3-minute budget.
-Without `make`, run the two commands in the `run` target of the [Makefile](Makefile) with `uv run`.
+Without `make` (for example in Windows PowerShell), run the same two steps directly:
+
+```
+uv run bondval backtest --data data/sample --fast --test-start 2026-09-01 --out reports/fast
+uv run bondval value INE115A07RE1 INE342T07635 INE002A07809 --as-of 2026-12-04 --ticket 5 --data data/sample --artifacts reports/fast/artifacts
+```
+
+Then open the UI with `uv run bondval serve --data data/sample --artifacts reports/fast/artifacts` and go to http://127.0.0.1:8000.
 
 Setup for local runs: [uv](https://docs.astral.sh/uv/) 0.10.9, then `uv sync` (Python 3.12, all versions pinned with hashes in `uv.lock`).
 
