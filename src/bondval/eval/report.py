@@ -37,7 +37,8 @@ def _table(rows: list[dict]) -> str:
     cols = list(rows[0])
     out = "| " + " | ".join(cols) + " |\n|" + "|".join("---" for _ in cols) + "|\n"
     for r in rows:
-        out += "| " + " | ".join(_fmt(r[c]) for c in cols) + " |\n"
+        nd = {c: 3 if ("₹" in c or "price" in str(r.get("metric", ""))) else 2 for c in cols}
+        out += "| " + " | ".join(_fmt(r[c], nd[c]) for c in cols) + " |\n"
     return out
 
 

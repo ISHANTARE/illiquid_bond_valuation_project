@@ -1,0 +1,10 @@
+{
+  "test_start": "2022-01-01",
+  "test_end": "2026-11-30",
+  "retrain_months": 3,
+  "calib_months": 1,
+  "illiquid_min_days": 7,
+  "fast": false,
+  "max_train_rows": null,
+  "aci": true
+}
