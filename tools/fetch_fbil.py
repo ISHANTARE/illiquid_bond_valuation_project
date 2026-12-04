@@ -15,6 +15,8 @@ import time
 
 import requests
 
+from bondval.data.fbil import read_fbil_file
+
 BASE = "https://www.fbil.org.in/wasdm/gsec"
 HEADERS = {
     "User-Agent": "yubi-challenge-data-fetch/0.1 (academic project)",
@@ -48,8 +50,13 @@ def main() -> None:
     dest.mkdir(parents=True, exist_ok=True)
     dates = published_dates(start, end)
     print(f"{len(dates)} published dates between {start} and {end}")
+    # The public date list lags the files by about a week: also try the weekdays after the last
+    # listed date, and keep a file only if the date printed inside it is the one requested.
+    last = dt.date.fromisoformat(dates[-1]) if dates else start - dt.timedelta(days=1)
+    probe = [last + dt.timedelta(days=k) for k in range(1, (end - last).days + 1)]
+    probe = [d.isoformat() for d in probe if d.weekday() < 5]
     ok = skipped = failed = 0
-    for d in dates:
+    for d in dates + probe:
         existing = [p for p in dest.glob(f"fbil_gsec_{d}.xls*") if p.stat().st_size > 0]
         if existing:
             skipped += 1
@@ -64,7 +71,11 @@ def main() -> None:
                 ext = "xls"
             else:
                 raise ValueError("response is neither an xlsx nor an xls file")
-            (dest / f"fbil_gsec_{d}.{ext}").write_bytes(r.content)
+            path = dest / f"fbil_gsec_{d}.{ext}"
+            path.write_bytes(r.content)
+            if d in probe and {row[0].isoformat() for row in read_fbil_file(path)} != {d}:
+                path.unlink()  # not published for that date (holiday): FBIL served another day's file
+                raise ValueError("file is dated differently (holiday or not yet published)")
             ok += 1
         except Exception as exc:  # keep going; report at the end
             failed += 1

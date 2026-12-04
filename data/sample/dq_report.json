@@ -58,9 +58,9 @@
     }
   },
   "curves": {
-    "dates": 1449,
+    "dates": 1454,
     "first": "2020-12-01",
-    "last": "2026-11-27"
+    "last": "2026-12-04"
   },
   "ratings": {
     "events": 14747,
@@ -147,7 +147,7 @@
       }
     }
   },
-  "build_seconds": 140.1,
+  "build_seconds": 107.7,
   "sample": {
     "from": "2025-07-01",
     "prints": 140926,

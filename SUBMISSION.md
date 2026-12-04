@@ -1,6 +1,6 @@
 **Submission Header:** Problem 2 – Illiquid Asset Valuation & Uncertainty Calibration
-**Candidate Name:** [Full Name]
-**Institution & Roll Identifier:** [College Name | Roll Number]
+**Candidate Name:** Ishan Tare
+**Institution & Roll Identifier:** VIT Vellore | 23BCE0603 (NeoPAT ID: A7M7Z2V6)
 **GitHub Repository Link:** https://github.com/ISHANTARE/illiquid_bond_valuation_project
 **Target Commit Hash:** [SHA]
 
@@ -35,15 +35,15 @@ Tested (240+ tests): price(yield(p)) = p; price decreasing in yield; par on coup
 
 ## 6. Empirical Benchmarks & Performance Metrics
 
-Walk-forward 2022-01 → 2026-11, quarterly retraining; 66,467 test prints of bonds idle 7+ days.
+Walk-forward 2021-12 → 2026-12, quarterly retraining; 66,467 test prints of bonds idle 7+ days.
 
 | | result |
 |---|---|
-| 90% coverage | 0.892 [0.890, 0.895]; day-bootstrap [0.888, 0.897]; ACI 0.899 |
+| 90% coverage | 0.893 [0.890, 0.895]; day-bootstrap [0.888, 0.897]; ACI 0.899 |
 | 80% / 50% | 0.792 / 0.496 |
-| 90% ₹ coverage | 0.894 where conventions fit NSE (86% of prints); 0.866 overall |
+| 90% ₹ coverage | 0.894 where conventions fit NSE (86% of prints); 0.867 overall |
 | MAE bp, 59,996 common rows | model 24.35; last spread 26.51; peer 61.44; last price 77.41 |
-| paired gain vs last spread | -2.16 bp [-2.34, -1.97]; all-rows MAE 30.81, median 11.83 |
+| paired gain vs last spread | -2.16 bp [-2.34, -1.96]; all-rows MAE 30.81, median 11.83 |
 | MAE ₹/100 | model 0.709; last price 0.772 |
 
 The model beats last spread every year and in every staleness bucket. Speed (Windows laptop, 16 threads): Numba 9,905,256 yield solves/s; 3,039-bond universe in 1.50 s; single valuation p50 87.5 ms; `make run` about 45 s; Docker run 33 s.

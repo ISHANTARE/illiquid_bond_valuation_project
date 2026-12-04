@@ -43,19 +43,19 @@ Other targets:
 | `make serve` | FastAPI service + valuation UI at http://127.0.0.1:8000 (run `make run` first) |
 | `make bench` | kernel throughput, batch valuation, single and API latency → `docs/benchmarks.md` |
 | `make build` | rebuild `data/processed` from raw files (raw data is not in git: see [data/SOURCES.md](data/SOURCES.md)) |
-| `make full` | the full 2022–2026 walk-forward backtest on all data (about 15 min on 16 threads) |
+| `make full` | the full 2021–2026 walk-forward backtest on all data (about 15 min on 16 threads) |
 
-## Results (full walk-forward run, 2022-01 → 2026-11)
+## Results (full walk-forward run, 2021-12 → 2026-12)
 
 The test set is 66,467 prints of bonds that had not traded for ≥ 7 days. Each print is valued at the start of its day using only earlier data. Bracketed figures are 95% intervals.
 
 | | value |
 |---|---|
-| 90% range coverage | 0.892 [0.890, 0.895] (day-clustered bootstrap [0.888, 0.897]); with ACI 0.899 |
+| 90% range coverage | 0.893 [0.890, 0.895] (day-clustered bootstrap [0.888, 0.897]); with ACI 0.899 |
 | 80% / 50% coverage | 0.792 / 0.496 |
-| 90% coverage of the ₹ range | 0.894 where our inferred conventions reproduce NSE's price–yield pair (86% of prints); 0.866 overall |
+| 90% coverage of the ₹ range | 0.894 where our inferred conventions reproduce NSE's price–yield pair (86% of prints); 0.867 overall |
 | MAE in bp of yield, on the 59,996 prints where every baseline exists | **24.35** vs last spread 26.51, peer median 61.44, last price 77.41 |
-| paired gain vs last spread | −2.16 bp [−2.34, −1.97]; the model is closer on 55% of prints |
+| paired gain vs last spread | −2.16 bp [−2.34, −1.96]; the model is closer on 55% of prints |
 | MAE in bp, all test prints (incl. never-traded bonds) | 30.81 (median 11.83) |
 | MAE in ₹ per ₹100 | **0.709** vs last price 0.772 |
 
