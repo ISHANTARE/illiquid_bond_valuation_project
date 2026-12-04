@@ -23,3 +23,6 @@ dist/
 
 # Agent scratch
 .superpowers/
+
+# Local agent/editor config
+.claude/

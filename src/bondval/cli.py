@@ -10,11 +10,6 @@ from pathlib import Path
 Handler = Callable[[argparse.Namespace], int]
 
 
-def _not_implemented(args: argparse.Namespace) -> int:
-    print(f"{args.command}: not implemented")
-    return 2
-
-
 def _build(args: argparse.Namespace) -> int:
     from bondval.data.build import build_store, expand_glob
 
@@ -84,6 +79,18 @@ def _bench(args: argparse.Namespace) -> int:
     return 0
 
 
+def _serve(args: argparse.Namespace) -> int:
+    import uvicorn
+
+    from bondval.api.app import create_app
+    from bondval.engine import Engine
+
+    app = create_app(Engine.load(Path(args.artifacts), Path(args.data)))
+    print(f"bondval UI: http://{args.host}:{args.port}/")
+    uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
+    return 0
+
+
 def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="bondval", description="Illiquid Indian corporate bond valuation")
     sub = p.add_subparsers(dest="command", required=True)
@@ -130,11 +137,12 @@ def _parser() -> argparse.ArgumentParser:
     bn.add_argument("--n-api", type=int, default=500)
     bn.set_defaults(func=_bench)
 
-    for name, help_ in [
-        ("serve", "run the FastAPI service and UI"),
-    ]:
-        sp = sub.add_parser(name, help=help_)
-        sp.set_defaults(func=_not_implemented)
+    sv = sub.add_parser("serve", help="run the FastAPI service and the valuation UI")
+    sv.add_argument("--data", required=True)
+    sv.add_argument("--artifacts", required=True)
+    sv.add_argument("--host", default="127.0.0.1")
+    sv.add_argument("--port", type=int, default=8000)
+    sv.set_defaults(func=_serve)
     return p
 
 
