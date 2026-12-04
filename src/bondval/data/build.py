@@ -11,7 +11,7 @@ import pandas as pd
 
 from bondval.core.curve import CurveBook
 from bondval.data.clean import clean_trades
-from bondval.data.conventions import infer_all
+from bondval.data.conventions import USABLE, infer_all
 from bondval.data.fbil import load_fbil_par_curves
 from bondval.data.nse import load_cbrics_dir
 from bondval.data.nsdl import load_nsdl_securities, load_restructuring
@@ -68,7 +68,7 @@ def build_store(nse_dir: Path, fbil_dir: Path, nsdl_dir: Path, crd_paths: list[P
         "clean": clean_counts,
         "conventions": {"isins": len(conv), "status": conv["status"].value_counts().to_dict(),
                         "trade_weighted": {k: round(float(v), 4) for k, v in (tw.groupby("status")["n"].sum() / max(tw["n"].sum(), 1)).items()},
-                        "yield_basis": conv.loc[conv["status"].isin(["ok", "approx"]), "yield_basis"].value_counts().to_dict()},
+                        "yield_basis": conv.loc[conv["status"].isin(USABLE), "yield_basis"].value_counts().to_dict()},
         "prints": print_counts | {"isins": int(prints["isin"].nunique()) if len(prints) else 0,
                                   "by_bucket": prints["bucket"].value_counts().to_dict() if len(prints) else {}},
         "curves": {"dates": len(curves.dates), "first": str(curves.dates[0]) if curves.dates else None, "last": str(curves.dates[-1]) if curves.dates else None},

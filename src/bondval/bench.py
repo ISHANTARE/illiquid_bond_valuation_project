@@ -16,6 +16,7 @@ import numpy as np
 from bondval.core.daycount import next_weekday
 from bondval.core.kernels import dirty_price_batch, pack_cashflows, yield_batch
 from bondval.core.schedule import cashflows
+from bondval.data.conventions import USABLE
 from bondval.engine import Engine, Valuation
 
 
@@ -29,7 +30,7 @@ def _universe(engine: Engine, as_of: date) -> list[str]:
     p = engine.store.prints
     recent = set(p.loc[p["date"] >= as_of - timedelta(days=365), "isin"])
     b = engine.store.bonds
-    ok = b[b["conv_status"].isin(["ok", "approx"]) & (b["maturity"] > np.datetime64(next_weekday(as_of)))]
+    ok = b[b["conv_status"].isin(USABLE) & (b["maturity"] > np.datetime64(next_weekday(as_of)))]
     return sorted(set(ok.index) & recent)
 
 

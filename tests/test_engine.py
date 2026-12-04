@@ -194,3 +194,30 @@ def test_flags_price_when_latest_print_did_not_fit_conventions(engine, tiny_stor
 def test_peer_only_valuation_is_flagged_low_confidence(engine):
     assert "low_confidence" in engine.value("INE004D07011", AS_OF, 5.0).flags
     assert "low_confidence" not in engine.value("INE001A07011", AS_OF, 5.0).flags
+
+
+def test_rough_conventions_are_priced_and_flagged(engine, tiny_store):
+    b = tiny_store.bonds
+    old = b.loc["INE001A07011", "conv_status"]
+    b.loc["INE001A07011", "conv_status"] = "rough"
+    try:
+        v = engine.value("INE001A07011", AS_OF, 5.0)
+        assert not isinstance(v, Unpriceable) and "rough_conventions" in v.flags
+    finally:
+        b.loc["INE001A07011", "conv_status"] = old
+
+
+def test_rough_conventions_widen_the_rupee_range_only(engine, tiny_store):
+    b = tiny_store.bonds
+    old = b.loc["INE001A07011", "conv_status"]
+    base = engine.value("INE001A07011", AS_OF, 5.0)
+    b.loc["INE001A07011", "conv_status"] = "rough"
+    try:
+        v = engine.value("INE001A07011", AS_OF, 5.0)
+        assert v.quantiles["price"][0.05] == pytest.approx(base.quantiles["price"][0.05] - 0.5)
+        assert v.quantiles["price"][0.95] == pytest.approx(base.quantiles["price"][0.95] + 0.5)
+        assert v.quantiles["spread_bp"] == base.quantiles["spread_bp"] and v.clean_price == base.clean_price
+        r = engine.value_batch(["INE001A07011"], AS_OF, 5.0).iloc[0]
+        assert r.price_q05 == pytest.approx(v.quantiles["price"][0.05]) and r.price_q95 == pytest.approx(v.quantiles["price"][0.95])
+    finally:
+        b.loc["INE001A07011", "conv_status"] = old

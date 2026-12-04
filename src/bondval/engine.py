@@ -21,6 +21,7 @@ from bondval.core.daycount import next_weekday
 from bondval.core.pricing import accrued, clean_price
 from bondval.core.schedule import BondTerms
 from bondval.data.clean import scope_reason
+from bondval.data.conventions import CONVERSION_TOL, USABLE, widen_price_quantiles
 from bondval.data.prints import size_bucket
 from bondval.data.ratings import RatingInfo
 from bondval.data.store import MarketStore
@@ -171,10 +172,10 @@ class Engine:
     def _terms(self, isin: str) -> tuple[BondTerms | None, list[str]]:
         b = self.store.bonds.loc[isin]
         status = b.get("conv_status")
-        if isinstance(status, str) and status in ("ok", "approx"):
+        if isinstance(status, str) and status in USABLE:
             t = BondTerms(isin, float(b["coupon"]), int(b["frequency"]), pd.Timestamp(b["maturity"]).date(), float(b["redemption"]),
                           str(b["coupon_daycount"]), bool(b["perpetual"]), str(b["yield_basis"]))
-            return t, (["approx_conventions"] if status == "approx" else [])
+            return t, ({"approx": ["approx_conventions"], "rough": ["rough_conventions"]}.get(status, []))
         if isinstance(status, str) and status == "unreconciled":
             return None, []
         freq, cpn, mat = b.get("nsdl_frequency"), b.get("coupon_pct"), b.get("maturity_date")
@@ -260,10 +261,11 @@ class Engine:
         y = curve_rate + spread / 1e4
         wk = None if workout == terms.maturity else workout
         price_at = [clean_price(terms, settle, float(yy), wk) for yy in yield_q]
+        price_q = widen_price_quantiles(QUANTILES, price_at[::-1], self.store.bonds.at[isin, "conv_status"])  # price falls as yield rises
         quantiles = {
             "spread_bp": {a_: float(s) for a_, s in zip(QUANTILES, spread_q)},
             "yield": {a_: float(yy) for a_, yy in zip(QUANTILES, yield_q)},
-            "price": {a_: float(p) for a_, p in zip(QUANTILES, price_at[::-1])},  # price falls as yield rises
+            "price": {a_: float(p) for a_, p in zip(QUANTILES, price_q)},
         }
         cp = clean_price(terms, settle, y, wk)
         acc = accrued(terms, settle)
@@ -381,8 +383,9 @@ def _value_batch(self: Engine, isins, as_of: date, ticket_lakh: float) -> pd.Dat
     out.loc[idx, "spread_bp"] = np.where(finite, spread, np.nan)
     out.loc[idx, "yield"] = np.where(finite, y, np.nan)
     out.loc[idx, "clean_price"] = np.where(finite, price(np.nan_to_num(y)), np.nan)
-    out.loc[idx, "price_q05"] = np.where(finite, price(np.nan_to_num(y95)), np.nan)
-    out.loc[idx, "price_q95"] = np.where(finite, price(np.nan_to_num(y05)), np.nan)
+    tol = self.store.bonds["conv_status"].reindex([isins[k] for k in ok]).map(CONVERSION_TOL).fillna(0.0).to_numpy(dtype=float)
+    out.loc[idx, "price_q05"] = np.where(finite, price(np.nan_to_num(y95)) - tol, np.nan)  # same widening as widen_price_quantiles
+    out.loc[idx, "price_q95"] = np.where(finite, price(np.nan_to_num(y05)) + tol, np.nan)
     out.loc[idx, "anchor_bp"] = anchor
     out.loc[idx, "anchor_kind"] = a["anchor_kind"].to_numpy()
     return out

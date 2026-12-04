@@ -25,11 +25,11 @@ docker build -t bondval .
 docker run --rm bondval
 ```
 
-`make run` uses the committed sample in `data/sample/` (NSE prints from Jul 2025 to Dec 2026, 141 k prints, 4,005 bonds). It does two things:
+`make run` uses the committed sample in `data/sample/` (NSE prints from Jul 2025 to Dec 2026, 173 k prints, 4,782 bonds). It does two things:
 - Runs a fast walk-forward backtest over Sep–Nov 2026 and writes `reports/fast/report.md` with plots, plus trained serving artifacts.
 - Values three demo bonds as of 4 Dec 2026 and prints JSON: LIC Housing 7.73% 2027, a Navi Finserv monthly-coupon retail NCD and Reliance 7.79% 2033.
 
-It takes about 45 s natively on a 16-thread laptop. CI builds the Docker image and runs it against the 3-minute budget.
+It takes about 40 s natively on a 16-thread laptop. CI builds the Docker image and runs it against the 3-minute budget.
 Without `make` (for example in Windows PowerShell), run the same two steps directly:
 
 ```
@@ -54,17 +54,17 @@ Other targets:
 
 ## Results (full walk-forward run, 2021-12 → 2026-12)
 
-The test set is 66,467 prints of bonds that had not traded for ≥ 7 days. Each print is valued at the start of its day using only earlier data. Bracketed figures are 95% intervals.
+The test set is 80,733 prints of 9,037 bonds that had not traded for ≥ 7 days. Each print is valued at the start of its day using only earlier data. Bracketed figures are 95% intervals.
 
 | | value |
 |---|---|
-| 90% range coverage | 0.893 [0.890, 0.895] (day-clustered bootstrap [0.888, 0.897]); with ACI 0.899 |
-| 80% / 50% coverage | 0.792 / 0.496 |
-| 90% coverage of the ₹ range | 0.894 where our inferred conventions reproduce NSE's price–yield pair (86% of prints); 0.867 overall |
-| MAE in bp of yield, on the 59,996 prints where every baseline exists | **24.35** vs last spread 26.51, peer median 61.44, last price 77.41 |
-| paired gain vs last spread | −2.16 bp [−2.34, −1.96]; the model is closer on 55% of prints |
-| MAE in bp, all test prints (incl. never-traded bonds) | 30.81 (median 11.83) |
-| MAE in ₹ per ₹100 | **0.709** vs last price 0.772 |
+| 90% range coverage | 0.892 [0.890, 0.894] (day-clustered bootstrap [0.888, 0.896]); with ACI 0.899 |
+| 80% / 50% coverage | 0.792 / 0.495 |
+| 90% coverage of the ₹ range | 0.908 where our inferred conventions reproduce NSE's price–yield pair (80% of prints); 0.883 overall |
+| MAE in bp of yield, on the 72,703 prints where every baseline exists | **25.69** vs last spread 27.87, peer median 69.08, last price 90.34 |
+| paired gain vs last spread | −2.18 bp [−2.35, −2.01]; the model is closer on 55% of prints |
+| MAE in bp, all test prints (incl. never-traded bonds) | 33.01 (median 12.70) |
+| MAE in ₹ per ₹100 | **0.794** vs last price 0.823 |
 
 Where to read more:
 - [docs/results/full/report.md](docs/results/full/report.md): the full report, with per-year, per-rating-source, staleness, ticket and Mondrian-group breakdowns and the rating-leakage audit.
@@ -72,7 +72,7 @@ Where to read more:
 - [docs/results/sensitivity.md](docs/results/sensitivity.md): sensitivity to the anchor's tuning constant.
 - [docs/benchmarks.md](docs/benchmarks.md): speed.
 
-Known limits are stated in [SUBMISSION.md](SUBMISSION.md) §4 and §7. Conventions are inferred from each bond's latest trades, 18% of trades with unreconcilable conventions are excluded, and older ratings partly come from today's NSDL snapshot.
+Known limits are stated in [SUBMISSION.md](SUBMISSION.md) §4 and §7. Conventions are inferred from each bond's latest trades, 7% of trades with unreconcilable conventions are excluded (bonds whose schedule fits NSE only within ₹0.50 are priced with a wider, flagged ₹ range), and older ratings partly come from today's NSDL snapshot.
 
 ## How it works
 

@@ -21,10 +21,11 @@ import pandas as pd
 
 from bondval.core.curve import CurveBook, NoCurveError
 from bondval.core.kernels import implied_yields
+from bondval.data.conventions import USABLE
 from bondval.core.schedule import BondTerms
 
 SIZE_BUCKETS = (("retail", 0.0, 10.0), ("mid", 10.0, 100.0), ("inst", 100.0, inf))  # ₹ lakh, [lo, hi)
-USABLE_STATUS = ("ok", "approx")
+USABLE_STATUS = USABLE
 SENTINEL_YEAR = 2100
 
 

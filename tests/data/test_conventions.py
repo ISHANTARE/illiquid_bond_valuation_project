@@ -1,6 +1,7 @@
 from datetime import date
 
 import numpy as np
+import pytest
 import pandas as pd
 
 from bondval.core.pricing import clean_price
@@ -124,3 +125,44 @@ def test_approx_tier_for_small_consistent_errors():
     rows = [(date(2026, 6, 1 + k), round(clean_price(terms, date(2026, 6, 1 + k), y) + 0.04, 4), f"{100*y:.2f}", "YTM", None) for k, y in enumerate([0.11, 0.112, 0.115, 0.109])]
     inf = infer_conventions(_trades("INE555W07011", "XYZ 10.5 NCD 26AP28", 10.5, rows), _ref("INE555W07011", "2028-04-26", 12, 10.5))
     assert inf.status == "approx" and inf.terms is not None
+
+
+def test_zero_reported_coupon_falls_back_to_nsdl_coupon():
+    """Real AKME Fintrade 12 NCD 16AP28 (INE916Y07057): NSE reports coupon 0.0 on most trades; NSDL says 12%, monthly."""
+    terms = BondTerms("INE916Y07057", 0.12, 12, date(2028, 4, 16))
+    rows = [(date(2026, 11, 2 + k), round(clean_price(terms, date(2026, 11, 2 + k), y / 100), 4), f"{y:.2f}", "YTM", date(2028, 4, 16))
+            for k, y in enumerate([12.5, 13.38, 12.9, 13.1])]
+    tr = _trades("INE916Y07057", "AKME FINTRADE (INDIA) LIMITED 12 NCD 16AP28 FVRS10000", 0.0, rows)
+    inf = infer_conventions(tr, _ref("INE916Y07057", "2028-04-16", 12, 12.0))
+    assert inf.status == "ok" and abs(inf.terms.coupon - 0.12) < 1e-12 and inf.terms.frequency == 12
+
+
+def test_maturity_from_nse_put_call_date_when_description_unparseable():
+    """Real HDFC SRAA01 7.05NCD01DC31 (INE001A07TG4): no NSDL row, and the date is glued to 'NCD' in the description;
+    NSE's Put/Call Date column on YTM trades carries the maturity."""
+    terms = BondTerms("INE001A07TG4", 0.0705, 1, date(2031, 12, 1))
+    rows = [(date(2023, 6, 1 + k), round(clean_price(terms, date(2023, 6, 1 + k), y / 100), 4), f"{y:.2f}", "YTM", date(2031, 12, 1))
+            for k, y in enumerate([7.71, 7.80, 7.70, 7.69])]
+    tr = _trades("INE001A07TG4", "HOUSING DEVELOPMENT FINANCE CORPORATION LTD SRAA01 7.05NCD01DC31 FVRS10LAC LOAUPTO04JN22", 7.05, rows)
+    inf = infer_conventions(tr, None)
+    assert inf.status == "ok" and inf.terms.maturity == date(2031, 12, 1)
+
+
+def test_rough_tier_for_errors_up_to_half_a_rupee():
+    """Retail NCDs whose broken-period schedules miss NSE's prices by ₹0.1–0.5 are priced (flagged), not refused."""
+    terms = BondTerms("INE444V07011", 0.1125, 2, date(2028, 4, 26))
+    offs = [0.3, -0.25, 0.35, -0.3]  # alternating misses: no other convention absorbs them
+    rows = [(date(2026, 6, 1 + k), round(clean_price(terms, date(2026, 6, 1 + k), y) + offs[k], 4), f"{100*y:.2f}", "YTM", None) for k, y in enumerate([0.11, 0.112, 0.115, 0.109])]
+    inf = infer_conventions(_trades("INE444V07011", "XYZ 11.25 NCD 26AP28", 11.25, rows), _ref("INE444V07011", "2028-04-26", 2, 11.25))
+    assert inf.status == "rough" and inf.terms is not None and inf.terms.frequency == 2
+
+
+def test_price_quantiles_widened_by_conversion_tolerance():
+    from bondval.data.conventions import widen_price_quantiles
+    levels = [0.05, 0.10, 0.25, 0.50, 0.75, 0.90, 0.95]
+    p = np.array([98.0, 98.5, 99.0, 99.5, 100.0, 100.5, 101.0])
+    assert np.array_equal(widen_price_quantiles(levels, p, "ok"), p)
+    w = widen_price_quantiles(levels, p, "rough")
+    assert w[0] == pytest.approx(97.5) and w[-1] == pytest.approx(101.5) and w[3] == 99.5  # 90% band +-0.50, median kept
+    assert 0 < p[2] - w[2] < 0.5 and np.all(np.diff(w) > 0)  # inner quantiles move less, order kept
+    assert widen_price_quantiles(levels, p, "approx")[0] == pytest.approx(97.9)

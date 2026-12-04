@@ -4,12 +4,12 @@ Measured by `bondval bench` (as of 2026-12-04). Kernels run over the real univer
 
 | benchmark | result |
 |---|---|
-| yield -> price (Numba, parallel) | 35,901,357 bonds/s |
-| price -> yield (Numba Newton + bisection) | 9,905,256 solves/s (max round-trip error 7.7e-11) |
-| whole-universe batch valuation | 3,039 bonds in 1.50 s (2,027 bonds/s; 3,039 priced) |
-| single `Engine.value` latency p50 / p95 / p99 | 87.5 / 130.9 / 139.0 ms (n=1000) |
-| API `GET /value` latency p50 / p95 / p99 (in-process TestClient) | 112.4 / 144.1 / 153.1 ms (n=500) |
-| engine load (store + peer index + models) | 2.24 s |
+| yield -> price (Numba, parallel) | 21,971,165 bonds/s |
+| price -> yield (Numba Newton + bisection) | 5,563,697 solves/s (max round-trip error 7.7e-11) |
+| whole-universe batch valuation | 3,546 bonds in 2.92 s (1,214 bonds/s; 3,546 priced) |
+| single `Engine.value` latency p50 / p95 / p99 | 119.5 / 128.3 / 135.6 ms (n=1000) |
+| API `GET /value` latency p50 / p95 / p99 (in-process TestClient) | 134.6 / 144.7 / 152.2 ms (n=500) |
+| engine load (store + peer index + models) | 4.63 s |
 
 ## Environment
 
@@ -23,4 +23,4 @@ Measured by `bondval bench` (as of 2026-12-04). Kernels run over the real univer
 - lightgbm: 4.7.0
 - pandas: 3.1.2
 - data: data\sample
-- prints: 140926
+- prints: 173495

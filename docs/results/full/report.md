@@ -8,57 +8,57 @@ face value (clean). Coverage figures carry Wilson 95% confidence intervals.
 
 | metric | value |
 |---|---|
-| test_prints | 66467 |
-| bonds | 7364 |
-| cov50 | 0.496 [0.492, 0.500] |
-| cov80 | 0.792 [0.789, 0.795] |
-| cov90 | 0.893 [0.890, 0.895] |
-| cov90_aci | 0.899 [0.896, 0.901] |
-| cov90_price | 0.867 [0.864, 0.869] |
-| cov90_price_where_conventions_fit | 0.894 [0.892, 0.897] |
-| share_convention_mismatch | 0.14 |
-| cov90_day_bootstrap | [0.888, 0.897] |
-| mae_model_bp_all_rows | 30.81 |
-| median_abs_err_bp_all_rows | 11.83 |
-| mae_gain_vs_last_spread_bp | -2.16 [-2.34, -1.96] |
+| test_prints | 80733 |
+| bonds | 9037 |
+| cov50 | 0.495 [0.492, 0.499] |
+| cov80 | 0.792 [0.789, 0.794] |
+| cov90 | 0.892 [0.890, 0.894] |
+| cov90_aci | 0.899 [0.897, 0.901] |
+| cov90_price | 0.883 [0.880, 0.885] |
+| cov90_price_where_conventions_fit | 0.908 [0.906, 0.910] |
+| share_convention_mismatch | 0.20 |
+| cov90_day_bootstrap | [0.888, 0.896] |
+| mae_model_bp_all_rows | 33.01 |
+| median_abs_err_bp_all_rows | 12.70 |
+| mae_gain_vs_last_spread_bp | -2.18 [-2.35, -2.01] |
 | win_rate_vs_last_spread | 0.55 |
-| width90_median_bp | 74.82 |
-| crps_bp | 19.54 |
-| common_rows | 59996 |
-| mae_model_bp | 24.35 |
-| rmse_model_bp | 58.28 |
-| mae_last_spread_bp | 26.51 |
-| mae_peer_bp | 61.44 |
-| mae_last_price_yield_bp | 77.407 |
-| mae_model_price | 0.709 |
-| mae_last_price | 0.772 |
-| mae_last_spread_price | 0.754 |
-| mae_peer_price | 1.707 |
+| width90_median_bp | 82.73 |
+| crps_bp | 20.91 |
+| common_rows | 72703 |
+| mae_model_bp | 25.69 |
+| rmse_model_bp | 59.97 |
+| mae_last_spread_bp | 27.87 |
+| mae_peer_bp | 69.08 |
+| mae_last_price_yield_bp | 90.340 |
+| mae_model_price | 0.794 |
+| mae_last_price | 0.823 |
+| mae_last_spread_price | 0.841 |
+| mae_peer_price | 1.877 |
 
 ![calibration](calibration.png) ![pit](pit.png)
 
 ## Accuracy vs baselines
 
-On the 59,996 test prints where every baseline exists (the bond had traded before):
+On the 72,703 test prints where every baseline exists (the bond had traded before):
 
 | method | MAE bp | RMSE bp | MAE ₹/100 |
 |---|---|---|---|
-| model (anchor + GBM) | 24.35 | 58.28 | 0.709 |
-| anchor only | 26.26 | 62.22 | – |
-| last spread | 26.51 | 62.55 | 0.754 |
-| last price | 77.41 | 490.61 | 0.772 |
-| peer median | 61.44 | 107.26 | 1.707 |
+| model (anchor + GBM) | 25.69 | 59.97 | 0.794 |
+| anchor only | 27.76 | 64.29 | – |
+| last spread | 27.87 | 64.54 | 0.841 |
+| last price | 90.34 | 521.60 | 0.823 |
+| peer median | 69.08 | 117.16 | 1.877 |
 
 ## By year
 
 | year | n | model MAE bp | n common | model MAE bp (common) | last-spread MAE bp (common) | 90% cov | 90% cov ACI |
 |---|---|---|---|---|---|---|---|
-| 2021 | 807 | 34.66 | 705 | 22.81 | 24.61 | 0.911 [0.889, 0.929] | 0.902 [0.880, 0.921] |
-| 2022 | 9898 | 44.98 | 8664 | 29.51 | 31.61 | 0.888 [0.881, 0.894] | 0.901 [0.895, 0.907] |
-| 2023 | 11238 | 27.26 | 10069 | 22.46 | 23.75 | 0.903 [0.898, 0.909] | 0.898 [0.892, 0.903] |
-| 2024 | 13651 | 25.48 | 12412 | 21.25 | 23.02 | 0.905 [0.900, 0.910] | 0.901 [0.896, 0.906] |
-| 2025 | 15980 | 26.92 | 14754 | 22.55 | 24.95 | 0.889 [0.884, 0.894] | 0.895 [0.890, 0.899] |
-| 2026 | 14893 | 32.94 | 13392 | 27.38 | 30.34 | 0.879 [0.873, 0.884] | 0.900 [0.896, 0.905] |
+| 2021 | 988 | 40.87 | 857 | 27.43 | 28.76 | 0.901 [0.881, 0.918] | 0.898 [0.877, 0.915] |
+| 2022 | 11933 | 45.61 | 10389 | 30.98 | 33.42 | 0.890 [0.884, 0.895] | 0.901 [0.895, 0.906] |
+| 2023 | 14181 | 30.23 | 12634 | 24.12 | 25.47 | 0.905 [0.900, 0.910] | 0.898 [0.893, 0.903] |
+| 2024 | 16777 | 27.91 | 15229 | 22.62 | 24.26 | 0.902 [0.898, 0.907] | 0.901 [0.896, 0.905] |
+| 2025 | 19262 | 28.80 | 17754 | 23.53 | 25.97 | 0.887 [0.882, 0.891] | 0.896 [0.891, 0.900] |
+| 2026 | 17592 | 35.75 | 15840 | 28.75 | 31.69 | 0.878 [0.873, 0.883] | 0.900 [0.895, 0.904] |
 
 ## By rating source
 
@@ -66,11 +66,11 @@ On the 59,996 test prints where every baseline exists (the bond had traded befor
 
 | rating_source | n | model MAE bp | n common | model MAE bp (common) | last-spread MAE bp (common) | 90% cov | 90% cov ACI |
 |---|---|---|---|---|---|---|---|
-| pit_bond | 7181 | 34.58 | 6872 | 33.17 | 36.16 | 0.877 [0.869, 0.884] | 0.885 [0.878, 0.893] |
-| pit_issuer | 5257 | 22.78 | 4684 | 20.40 | 22.02 | 0.896 [0.887, 0.904] | 0.901 [0.893, 0.909] |
-| snapshot_bond | 31950 | 24.66 | 29047 | 19.84 | 21.96 | 0.892 [0.888, 0.895] | 0.900 [0.897, 0.903] |
-| snapshot_issuer | 19250 | 32.76 | 17672 | 28.16 | 30.47 | 0.895 [0.890, 0.899] | 0.898 [0.894, 0.902] |
-| unknown | 2829 | 92.50 | 1721 | 36.89 | 36.29 | 0.921 [0.910, 0.930] | 0.921 [0.910, 0.930] |
+| pit_bond | 8608 | 34.87 | 8253 | 33.60 | 36.82 | 0.882 [0.875, 0.888] | 0.890 [0.883, 0.896] |
+| pit_issuer | 6172 | 24.47 | 5515 | 22.19 | 23.99 | 0.898 [0.890, 0.905] | 0.903 [0.896, 0.911] |
+| snapshot_bond | 38010 | 25.32 | 34576 | 21.04 | 23.15 | 0.890 [0.887, 0.893] | 0.900 [0.897, 0.903] |
+| snapshot_issuer | 23250 | 34.14 | 21348 | 29.98 | 32.35 | 0.894 [0.890, 0.898] | 0.897 [0.893, 0.901] |
+| unknown | 4693 | 97.55 | 3011 | 33.46 | 32.87 | 0.911 [0.902, 0.919] | 0.910 [0.902, 0.918] |
 
 ## Rating-leakage audit
 
@@ -78,22 +78,22 @@ Share of test prints whose snapshot grade differs from the point-in-time grade, 
 
 | year | test prints | with PIT and snapshot | snapshot != PIT | share | snapshot-rated share |
 |---|---|---|---|---|---|
-| 2021 | 807 | 7 | 4 | 0.57 | 0.88 |
-| 2022 | 9898 | 96 | 30 | 0.31 | 0.87 |
-| 2023 | 11238 | 492 | 119 | 0.24 | 0.82 |
-| 2024 | 13651 | 1587 | 301 | 0.19 | 0.74 |
-| 2025 | 15980 | 2742 | 595 | 0.22 | 0.74 |
-| 2026 | 14893 | 3566 | 459 | 0.13 | 0.71 |
+| 2021 | 988 | 8 | 5 | 0.62 | 0.83 |
+| 2022 | 11933 | 110 | 44 | 0.40 | 0.85 |
+| 2023 | 14181 | 584 | 131 | 0.22 | 0.79 |
+| 2024 | 16777 | 1880 | 362 | 0.19 | 0.72 |
+| 2025 | 19262 | 3015 | 654 | 0.22 | 0.74 |
+| 2026 | 17592 | 3976 | 538 | 0.14 | 0.72 |
 
 ## By staleness
 
 | staleness | n | model MAE bp | n common | model MAE bp (common) | last-spread MAE bp (common) | 90% cov | 90% cov ACI |
 |---|---|---|---|---|---|---|---|
-| 180d+ | 4013 | 49.64 | 4003 | 49.35 | 56.74 | 0.877 [0.867, 0.887] | 0.883 [0.873, 0.892] |
-| 30-90d | 13270 | 26.37 | 13267 | 26.37 | 28.66 | 0.891 [0.885, 0.896] | 0.898 [0.893, 0.903] |
-| 7-30d | 38329 | 19.95 | 38328 | 19.95 | 21.41 | 0.892 [0.889, 0.895] | 0.899 [0.896, 0.902] |
-| 90-180d | 4399 | 33.89 | 4398 | 33.88 | 36.95 | 0.900 [0.891, 0.908] | 0.905 [0.896, 0.914] |
-| never traded | 6456 | 90.64 | 0 | – | – | 0.902 [0.894, 0.909] | 0.904 [0.896, 0.911] |
+| 180d+ | 4788 | 51.86 | 4775 | 51.67 | 59.21 | 0.876 [0.866, 0.885] | 0.877 [0.867, 0.886] |
+| 30-90d | 15941 | 28.03 | 15936 | 27.99 | 30.18 | 0.886 [0.881, 0.891] | 0.897 [0.892, 0.901] |
+| 7-30d | 46705 | 21.13 | 46704 | 21.13 | 22.62 | 0.895 [0.892, 0.898] | 0.901 [0.899, 0.904] |
+| 90-180d | 5289 | 35.62 | 5288 | 35.62 | 38.95 | 0.895 [0.886, 0.903] | 0.902 [0.894, 0.910] |
+| never traded | 8010 | 99.22 | 0 | – | – | 0.895 [0.888, 0.901] | 0.899 [0.892, 0.905] |
 
 ![error by staleness](error_by_staleness.png)
 
@@ -101,25 +101,25 @@ Share of test prints whose snapshot grade differs from the point-in-time grade, 
 
 | anchor_kind | n | model MAE bp | n common | model MAE bp (common) | last-spread MAE bp (common) | 90% cov | 90% cov ACI |
 |---|---|---|---|---|---|---|---|
-| issuer | 5694 | 54.36 | 285 | 53.14 | 86.65 | 0.904 [0.896, 0.911] | 0.905 [0.897, 0.912] |
-| own | 59696 | 24.19 | 59682 | 24.17 | 26.19 | 0.892 [0.889, 0.894] | 0.898 [0.896, 0.901] |
-| peer | 1077 | 273.34 | 29 | 119.47 | 103.00 | 0.876 [0.855, 0.894] | 0.883 [0.862, 0.901] |
+| issuer | 6831 | 54.72 | 334 | 52.94 | 82.71 | 0.898 [0.890, 0.904] | 0.901 [0.894, 0.908] |
+| own | 72353 | 25.54 | 72335 | 25.51 | 27.56 | 0.892 [0.890, 0.894] | 0.899 [0.897, 0.901] |
+| peer | 1549 | 286.47 | 34 | 146.80 | 151.36 | 0.868 [0.851, 0.884] | 0.873 [0.856, 0.889] |
 
 ## By ticket bucket
 
 | bucket | n | mean actual spread bp | mean predicted bp | model MAE bp | 90% cov |
 |---|---|---|---|---|---|
-| inst | 45944 | 120.93 | 116.62 | 24.98 | 0.894 [0.891, 0.896] |
-| mid | 13119 | 205.11 | 199.56 | 42.62 | 0.895 [0.890, 0.900] |
-| retail | 7404 | 393.65 | 395.49 | 46.10 | 0.881 [0.874, 0.889] |
+| inst | 52798 | 129.47 | 125.83 | 27.56 | 0.894 [0.892, 0.897] |
+| mid | 18283 | 220.77 | 216.76 | 41.28 | 0.895 [0.890, 0.899] |
+| retail | 9652 | 391.52 | 394.68 | 47.15 | 0.875 [0.868, 0.881] |
 
 ![coverage by group](coverage_by_group.png)
 
 ## Environment
 
-- generated: 2026-12-04T21:54:55
+- generated: 2026-12-04T23:27:08
 - python 3.12.13 on Windows-11-10.0.26300-SP0, 16 logical CPUs (Intel64 Family 6 Model 186 Stepping 2, GenuineIntel)
 - packages: numpy 2.5.5, pandas 3.1.2, lightgbm 4.7.0, scipy 1.18.1, numba 0.68.1
-- data: prints 2020-12-31 → 2026-12-03 (269,577 prints, 7,931 bonds)
+- data: prints 2020-12-31 → 2026-12-03 (337,207 prints, 9,683 bonds)
 - config: {"test_start": null, "test_end": null, "retrain_months": 3, "calib_months": 3, "illiquid_min_days": 7, "fast": false, "max_train_rows": null, "aci": true}
 - test window: 2021-12-01 → 2026-12-03; folds: 61

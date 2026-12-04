@@ -21,6 +21,7 @@ from bondval.core.daycount import to_ords
 from bondval.core.daycount import add_months
 from bondval.core.pricing import clean_price, yield_from_clean
 from bondval.core.schedule import BondTerms
+from bondval.data.conventions import USABLE, widen_price_quantiles
 from bondval.data.store import MarketStore
 from bondval.engine import asof_curve_rates, cqr_groups
 from bondval.eval.baselines import last_daily
@@ -60,7 +61,7 @@ def resolve_window(store: MarketStore, cfg: BacktestConfig) -> tuple[date, date]
 
 
 def _terms_table(store: MarketStore) -> dict[str, BondTerms]:
-    b = store.bonds[store.bonds["conv_status"].isin(["ok", "approx"])]
+    b = store.bonds[store.bonds["conv_status"].isin(USABLE)]
     return {
         r.isin: BondTerms(r.isin, float(r.coupon), int(r.frequency), pd.Timestamp(r.maturity).date(), float(r.redemption),
                           str(r.coupon_daycount), bool(r.perpetual), str(r.yield_basis))
@@ -214,7 +215,7 @@ def _fold_frame(store, test, q, a, info, groups, anchor_t, point, qa, flags, cov
             except (ValueError, ZeroDivisionError, OverflowError):
                 pass
         ys = curve[i] + spread_q[i] / 1e4
-        qp[i] = [_price(t, settle[i], yy, wk) for yy in ys[::-1]]
+        qp[i] = widen_price_quantiles(QUANTILES, [_price(t, settle[i], yy, wk) for yy in ys[::-1]], df["price_status"].iat[i])
     df["pred_price"] = pred_price
     df["base_last_spread_price"] = base_ls_price
     df["base_peer_price"] = base_peer_price

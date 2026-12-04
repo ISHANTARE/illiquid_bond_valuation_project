@@ -47,6 +47,7 @@ CONV = _conv(
         dict(isin="INE001A07011", status="ok", maturity=pd.Timestamp("2031-03-02")),
         dict(isin="INE002B07022", status="approx", maturity=pd.Timestamp("2029-03-02")),
         dict(isin="INE003C07033", status="unreconciled", maturity=pd.Timestamp("2029-03-02")),
+        dict(isin="INE006F07066", status="rough", maturity=pd.Timestamp("2029-03-02")),
         dict(isin="INE004D07044", status="no_terms", maturity=pd.NaT),
         dict(isin="INE005E07055", status="ok", maturity=pd.Timestamp("2026-03-03")),  # matures at settle
     ]
@@ -92,14 +93,16 @@ def test_drops_unreconciled_counted():
             _trade("INE005E07055", "2026-03-02 10:00", 1.0, 9.0),
             _trade("INE001A07011", "2026-02-10 10:00", 1.0, 9.0),  # no curve within 7 days
             _trade("INE999Z07999", "2026-03-02 10:00", 1.0, 9.0),  # not in conventions
+            _trade("INE006F07066", "2026-03-02 10:00", 1.0, 9.0),  # rough conventions: kept, flagged by price_status
         ]
     )
     p, counts = build_prints(tr, CONV, _curves())
-    assert set(p["isin"]) == {"INE001A07011", "INE002B07022"}
+    assert set(p["isin"]) == {"INE001A07011", "INE002B07022", "INE006F07066"}
     assert p.set_index("isin").loc["INE002B07022", "price_status"] == "approx"
+    assert p.set_index("isin").loc["INE006F07066", "price_status"] == "rough"
     assert counts["unreconciled"] == 1 and counts["no_terms"] == 2
     assert counts["tenor<=0"] == 1 and counts["no_curve"] == 1
-    assert counts["trades_in"] == 7 and counts["prints_out"] == 2
+    assert counts["trades_in"] == 8 and counts["prints_out"] == 3
 
 
 def test_call_workout_from_put_call_date():

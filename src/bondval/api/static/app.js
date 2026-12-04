@@ -113,6 +113,7 @@ function renderValuation(v, ref) {
   $("rating").textContent = v.rating.grade ? `Rating ${v.rating.grade}, from ${src}.` : `Rating unknown: the model treats that as information, not as a default grade.`;
   const notes = [];
   if (v.flags.includes("approx_conventions")) notes.push("NSE's published prices for this bond match our coupon schedule to within ₹0.10, not exactly.");
+  if (v.flags.includes("rough_conventions")) notes.push("Price approximate: this bond's coupon schedule isn't published, and our best fit misses NSE's own prices by up to ₹0.50 per ₹100. The yield and spread come from NSE's reported yields and are unaffected.");
   if (v.flags.includes("terms_from_nsdl")) notes.push("Coupon terms come from NSDL because the bond has no trade history to check them against.");
   if (v.flags.includes("cqr:global")) notes.push("Few comparable errors to calibrate on, so the range uses the whole market's errors.");
   if (v.flags.includes("low_confidence")) notes.push("Low confidence: neither this bond nor its issuer has usable trades, so the price comes from similar bonds and the range is wide.");
