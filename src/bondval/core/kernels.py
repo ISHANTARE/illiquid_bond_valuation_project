@@ -1,0 +1,106 @@
+"""Numba batch price<->yield kernels over NaN-padded cash-flow matrices.
+
+Same maths as ``core.pricing`` (simple yield when the last flow is <= 1 year away, else
+compound), vectorised across bonds for backtests and benchmarks.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+from numba import njit, prange
+
+Y_LO, Y_HI = -0.5, 2.0
+
+
+def pack_cashflows(rows: list[list[tuple[float, float]]]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    n = len(rows)
+    kmax = max((len(r) for r in rows), default=1) or 1
+    T = np.full((n, kmax), np.nan)
+    CF = np.full((n, kmax), np.nan)
+    simple = np.zeros(n, dtype=np.bool_)
+    for i, r in enumerate(rows):
+        if not r:
+            continue
+        a = np.asarray(r, dtype=np.float64)
+        T[i, : len(r)] = a[:, 0]
+        CF[i, : len(r)] = a[:, 1]
+        simple[i] = a[-1, 0] <= 1.0
+    return T, CF, simple
+
+
+@njit(cache=True, inline="always")
+def _pv(t_row, cf_row, simple, y):
+    pv = 0.0
+    dpv = 0.0
+    for k in range(t_row.shape[0]):
+        t = t_row[k]
+        if np.isnan(t):
+            break
+        cf = cf_row[k]
+        if simple:
+            den = 1.0 + y * t
+            pv += cf / den
+            dpv -= cf * t / (den * den)
+        else:
+            disc = (1.0 + y) ** (-t)
+            pv += cf * disc
+            dpv -= cf * t * disc / (1.0 + y)
+    return pv, dpv
+
+
+@njit(parallel=True, cache=True)
+def dirty_price_batch(T, CF, simple, y):
+    n = T.shape[0]
+    out = np.empty(n)
+    for i in prange(n):
+        if np.isnan(T[i, 0]):
+            out[i] = np.nan
+        else:
+            out[i] = _pv(T[i], CF[i], simple[i], y[i])[0]
+    return out
+
+
+@njit(cache=True)
+def _solve(t_row, cf_row, simple, target):
+    if np.isnan(t_row[0]) or not (target > 0.0) or not np.isfinite(target):
+        return np.nan
+    y = 0.08
+    for _ in range(50):
+        pv, dpv = _pv(t_row, cf_row, simple, y)
+        err = pv - target
+        if abs(err) < 1e-12:
+            return y
+        if dpv == 0.0:
+            break
+        y_new = y - err / dpv
+        if not (Y_LO < y_new < Y_HI):
+            break
+        if abs(y_new - y) < 1e-15:
+            return y_new
+        y = y_new
+    lo = Y_LO
+    hi = Y_HI
+    f_lo = _pv(t_row, cf_row, simple, lo)[0] - target
+    f_hi = _pv(t_row, cf_row, simple, hi)[0] - target
+    if f_lo * f_hi > 0.0:
+        return np.nan
+    for _ in range(200):
+        mid = 0.5 * (lo + hi)
+        f_mid = _pv(t_row, cf_row, simple, mid)[0] - target
+        if abs(f_mid) < 1e-12 or hi - lo < 1e-15:
+            return mid
+        if (f_mid > 0.0) == (f_lo > 0.0):
+            lo = mid
+            f_lo = f_mid
+        else:
+            hi = mid
+    return 0.5 * (lo + hi)
+
+
+@njit(parallel=True, cache=True)
+def yield_batch(T, CF, simple, dirty):
+    n = T.shape[0]
+    out = np.empty(n)
+    for i in prange(n):
+        out[i] = _solve(T[i], CF[i], simple[i], dirty[i])
+    return out
