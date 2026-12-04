@@ -126,3 +126,16 @@ def test_terms_yield_basis_is_the_default():
     assert clean_price(comp, s, 0.1133) == clean_price(single, s, 0.1133, basis="compound")
     assert clean_price(single, s, 0.1133) == clean_price(single, s, 0.1133, basis="simple")
     assert abs(clean_price(comp, s, 0.1133) - 99.9609) < 0.002  # real NSE trade, Muthoot Capital 10% 20NV26
+
+
+def test_to_ords_matches_toordinal_for_mixed_inputs():
+    import numpy as np
+    import pandas as pd
+
+    from bondval.core.daycount import to_ords
+
+    ds = [date(2021, 1, 4), date(2026, 12, 4), date(1999, 2, 28)]
+    want = np.array([d.toordinal() for d in ds])
+    for inp in (ds, np.array(ds, dtype=object), pd.Series(ds), pd.to_datetime(pd.Series(ds)), [pd.Timestamp(d) for d in ds]):
+        np.testing.assert_array_equal(to_ords(inp), want)
+    assert to_ords([]).shape == (0,)

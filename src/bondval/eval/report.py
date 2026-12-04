@@ -145,16 +145,19 @@ def _plots(r: pd.DataFrame, out: Path) -> None:
 
 
 def _leakage_audit(r: pd.DataFrame, store) -> list[dict]:
-    snap = r["isin"].map(store.bonds["grade"]).astype(object).to_numpy()
-    pit = r["rating_source"].astype(str).str.startswith("pit").to_numpy()
+    snap = r["isin"].map(store.bonds["grade"]).astype("string")
+    grade = r["grade"].astype("string")
+    pit = r["rating_source"].astype(str).str.startswith("pit")
+    both = pit & snap.notna() & grade.notna()
+    differs = both & (snap.fillna("") != grade.fillna(""))
     rows = []
-    for y, idx in r.groupby("year").groups.items():
-        i = np.asarray([r.index.get_loc(k) for k in idx])
-        both = pit[i] & pd.notna(snap[i])
-        n = int(both.sum())
-        diff = int((both & (snap[i] != r["grade"].to_numpy()[i])).sum())
-        rows.append({"year": y, "test prints": len(i), "with PIT and snapshot": n, "snapshot != PIT": diff,
-                     "share": (diff / n) if n else float("nan"), "snapshot-rated share": float(r["rating_source"].iloc[i].astype(str).str.startswith("snapshot").mean())})
+    for y in sorted(r["year"].unique()):
+        m = (r["year"] == y).to_numpy()
+        n = int(both[m].sum())
+        diff = int(differs[m].sum())
+        rows.append({"year": int(y), "test prints": int(m.sum()), "with PIT and snapshot": n, "snapshot != PIT": diff,
+                     "share": (diff / n) if n else float("nan"),
+                     "snapshot-rated share": float(r.loc[m, "rating_source"].astype(str).str.startswith("snapshot").mean())})
     return rows
 
 
@@ -178,6 +181,7 @@ def write_report(results: pd.DataFrame, store, cfg, out_dir: Path) -> Path:
     h = headline(r)
     (out / "headline.json").write_text(json.dumps(h, indent=2, default=str), encoding="utf-8")
     (out / "folds.json").write_text(json.dumps(results.attrs.get("folds", []), indent=2, default=str), encoding="utf-8")
+    (out / "config.json").write_text(json.dumps(asdict(cfg), indent=2, default=str), encoding="utf-8")
     r.attrs = {}
     r.to_parquet(out / "results.parquet", index=False)
 
@@ -244,3 +248,19 @@ Share of test prints whose snapshot grade differs from the point-in-time grade, 
     path.write_text(md, encoding="utf-8")
     return path
 
+
+
+def regenerate(results_dir: Path, store) -> Path:
+    """Rebuild report.md and plots from a saved results.parquet / folds.json / config.json."""
+    from bondval.eval.backtest import BacktestConfig
+
+    d = Path(results_dir)
+    res = pd.read_parquet(d / "results.parquet")
+    for c in ("date",):
+        res[c] = [pd.Timestamp(x).date() for x in res[c]]
+    res.attrs["folds"] = json.loads((d / "folds.json").read_text(encoding="utf-8"))
+    cfg = BacktestConfig()
+    if (d / "config.json").exists():
+        for k, v in json.loads((d / "config.json").read_text(encoding="utf-8")).items():
+            setattr(cfg, k, date.fromisoformat(v) if k in ("test_start", "test_end") else v)
+    return write_report(res, store, cfg, d)

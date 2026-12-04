@@ -52,13 +52,13 @@ class GbmBundle:
         self.point.save_model(str(p / "point.txt"))
         for a, m in zip(QUANTILES, self.quantile):
             m.save_model(str(p / f"q{a:.2f}.txt"))
-        (p / "meta.json").write_text(json.dumps({"features": self.feature_names, "quantiles": QUANTILES}))
+        (p / "meta.json").write_text(json.dumps({"features": self.feature_names, "quantiles": QUANTILES}), encoding="utf-8")
 
     @classmethod
     def load(cls, path: Path) -> GbmBundle:
         p = Path(path)
         b = cls()
-        b.feature_names = json.loads((p / "meta.json").read_text())["features"]
+        b.feature_names = json.loads((p / "meta.json").read_text(encoding="utf-8"))["features"]
         b.point = lgb.Booster(model_file=str(p / "point.txt"))
         b.quantile = [lgb.Booster(model_file=str(p / f"q{a:.2f}.txt")) for a in QUANTILES]
         return b

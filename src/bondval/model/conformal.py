@@ -95,12 +95,12 @@ class MondrianCQR:
 
     def save(self, path: Path) -> None:
         data = {json.dumps([lvl, list(key)]): s.tolist() for (lvl, key), s in self.scores.items()}
-        Path(path).write_text(json.dumps(data))
+        Path(path).write_text(json.dumps(data), encoding="utf-8")
 
     @classmethod
     def load(cls, path: Path) -> MondrianCQR:
         m = cls()
-        for k, s in json.loads(Path(path).read_text()).items():
+        for k, s in json.loads(Path(path).read_text(encoding="utf-8")).items():
             lvl, key = json.loads(k)
             m.scores[(float(lvl), tuple(key))] = np.asarray(s, dtype=float)
         return m

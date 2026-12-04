@@ -86,3 +86,36 @@ def test_cli_backtest_writes_report_and_serving_artifacts(tiny_store, tmp_path):
     assert (tmp_path / "out" / "report.md").exists()
     e = Engine.load(tmp_path / "out" / "artifacts", tmp_path / "data")
     assert isinstance(e.value("INE001A07011", date(2025, 6, 11), 5.0), Valuation)
+
+
+def test_leakage_audit_handles_missing_grades(results, tiny_store):
+    from bondval.eval.report import _leakage_audit
+
+    r = results.copy()
+    r["grade"] = pd.array([None] * len(r), dtype="string")
+    r.loc[r.index[:3], "rating_source"] = "pit_bond"
+    rows = _leakage_audit(r.reset_index(drop=True), tiny_store)
+    assert sum(x["test prints"] for x in rows) == len(r)
+
+
+def test_cli_report_regenerates_from_saved_results(results, tiny_store, tmp_path):
+    from bondval.cli import main
+    from bondval.eval.report import write_report
+
+    tiny_store.save(tmp_path / "data")
+    write_report(results, tiny_store, CFG, tmp_path / "rep")
+    (tmp_path / "rep" / "report.md").unlink()
+    assert main(["report", "--results", str(tmp_path / "rep"), "--data", str(tmp_path / "data")]) == 0
+    md = (tmp_path / "rep" / "report.md").read_text(encoding="utf-8")
+    assert "## Rating-leakage audit" in md and '"illiquid_min_days": 3' in md
+
+
+def test_serving_reuses_final_fold_gbm_when_given(tiny_store, tmp_path):
+    from bondval.eval.backtest import train_serving
+
+    keep = {}
+    run_backtest(tiny_store, CFG, keep=keep)
+    assert "gbm" in keep
+    engine = train_serving(tiny_store, CFG, tmp_path / "art", gbm=keep["gbm"])
+    assert engine.gbm is keep["gbm"]
+    assert (tmp_path / "art" / "cqr.json").exists()

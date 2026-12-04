@@ -17,6 +17,8 @@ from math import log
 import numpy as np
 import pandas as pd
 
+from bondval.core.daycount import to_ords
+
 RATING_BUCKETS = ("AAA", "AA", "A", "BBB", "SUBIG", "D", "UNK")
 TENOR_EDGES = (0.0, 1.0, 3.0, 5.0, 10.0, float("inf"))
 TENOR_LABELS = ("0-1", "1-3", "3-5", "5-10", "10+")
@@ -92,7 +94,7 @@ class PeerIndex:
         p = prints_with_grade
         base = pd.DataFrame(
             {
-                "ord": np.fromiter((pd.Timestamp(x).toordinal() for x in p["date"]), dtype=np.int64, count=len(p)),
+                "ord": to_ords(p["date"]),
                 "rb": p["rating_bucket"].astype(str).to_numpy(),
                 "tb": p["tenor_bucket"].astype(str).to_numpy(),
                 "s": p["spread_bp"].to_numpy(dtype=float),
@@ -209,7 +211,7 @@ class PeerIndex:
 
 
 def _ords(dates) -> np.ndarray:
-    return np.fromiter((pd.Timestamp(x).toordinal() for x in dates), dtype=np.int64, count=len(dates))
+    return to_ords(dates)
 
 
 def peer_inputs(store) -> pd.DataFrame:

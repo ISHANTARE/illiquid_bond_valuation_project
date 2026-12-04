@@ -12,6 +12,8 @@ from datetime import date
 import numpy as np
 import pandas as pd
 
+from bondval.core.daycount import to_ords
+
 from bondval.data.store import MarketView
 from bondval.model.peer import PeerIndex
 
@@ -40,7 +42,7 @@ def last_daily(prints: pd.DataFrame, isins: np.ndarray, ords: np.ndarray) -> pd.
     """Batch form of the first two baselines: for each (isin, ord) the bond's last daily print strictly
     before it. Columns: t_last (ordinal), s_last (spread bp), p_last (clean price); row-aligned."""
     w = prints["value_lakh"].clip(lower=1e-9)
-    t = pd.DataFrame({"isin": prints["isin"].to_numpy(), "ord": [x.toordinal() for x in prints["date"]],
+    t = pd.DataFrame({"isin": prints["isin"].to_numpy(), "ord": to_ords(prints["date"]),
                       "_w": w.to_numpy(), "_s": (w * prints["spread_bp"]).to_numpy(), "_p": (w * prints["price"]).to_numpy()})
     g = t.groupby(["isin", "ord"], sort=True).sum().reset_index()
     D = pd.DataFrame({"isin": g["isin"], "t_last": g["ord"], "s_last": g["_s"] / g["_w"], "p_last": g["_p"] / g["_w"]}).sort_values("t_last", kind="stable")

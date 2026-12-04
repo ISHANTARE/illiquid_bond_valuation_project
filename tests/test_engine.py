@@ -129,3 +129,15 @@ def test_training_target_uses_as_of_curve(tiny_store):
     curve = tiny_store.curves.on_or_before(r["date"] - timedelta(days=1))
     expect = (r["yield"] - curve.rate(r["tenor_years"])) * 1e4 - a["anchor_bp"].iloc[0]
     assert y[0] == pytest.approx(expect, abs=1e-9)
+
+
+def test_cli_value_many_isins(engine, tiny_store, tmp_path, capsys):
+    import json
+
+    from bondval.cli import main
+
+    tiny_store.save(tmp_path / "data")
+    engine.save(tmp_path / "art")
+    rc = main(["value", "INE002B07011", "INE001A07011", "--as-of", "2025-06-11", "--ticket", "5", "--data", str(tmp_path / "data"), "--artifacts", str(tmp_path / "art")])
+    out = json.loads(capsys.readouterr().out)
+    assert rc == 0 and [o["isin"] for o in out] == ["INE002B07011", "INE001A07011"]

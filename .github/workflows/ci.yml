@@ -1,0 +1,33 @@
+name: ci
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.10.9"
+      - run: uv python install 3.12
+      - run: uv sync --frozen
+      - run: uv run pytest -q
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and run the one-command pipeline, timed (budget 180 s for build + run)
+        run: |
+          start=$(date +%s)
+          docker build -t bondval .
+          built=$(date +%s)
+          docker run --rm bondval | tee run.log
+          end=$(date +%s)
+          echo "build: $((built - start)) s, run: $((end - built)) s, total: $((end - start)) s"
+          echo "## Docker one-command timing" >> "$GITHUB_STEP_SUMMARY"
+          echo "build $((built - start)) s, run $((end - built)) s, total $((end - start)) s (budget 180 s)" >> "$GITHUB_STEP_SUMMARY"
+          test $((end - start)) -le 180

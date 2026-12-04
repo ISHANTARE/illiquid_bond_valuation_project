@@ -1,3 +1,31 @@
-.PHONY: test
+# bondval: one-command targets. `make run` = end-to-end on the committed sample (< 3 min).
+RUN ?= uv run
+DEMO_ISINS ?= INE115A07RE1 INE342T07635 INE002A07809
+AS_OF ?= 2026-12-04
+
+.PHONY: run full build test bench serve docker sample
+
+run:  ## fast walk-forward backtest on data/sample, report + artifacts, then value three demo bonds
+	$(RUN) bondval backtest --data data/sample --fast --test-start 2026-09-01 --out reports/fast
+	$(RUN) bondval value $(DEMO_ISINS) --as-of $(AS_OF) --ticket 5 --data data/sample --artifacts reports/fast/artifacts
+
+build:  ## rebuild the processed store from raw files (raw data is not in git; see data/SOURCES.md)
+	$(RUN) bondval build --nse BricsOnlineNSEIndia --fbil data/raw/fbil --nsdl data/raw/nsdl --crd "CF-CRD-*.csv" --out data/processed
+
+full:  ## full 2022-01..2026-11 walk-forward backtest on the full processed store (about an hour)
+	$(RUN) bondval backtest --data data/processed --full --out reports/full
+
+sample:  ## cut data/sample from data/processed
+	$(RUN) python tools/build_sample.py --processed data/processed --out data/sample --from 2025-07-01
+
 test:
-	uv run pytest -q
+	$(RUN) pytest -q
+
+bench:
+	$(RUN) bondval bench --data data/sample --artifacts reports/fast/artifacts
+
+serve:
+	$(RUN) bondval serve --data data/sample --artifacts reports/fast/artifacts
+
+docker:
+	docker build -t bondval . && docker run --rm bondval

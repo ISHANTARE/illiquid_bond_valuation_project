@@ -1,0 +1,15 @@
+.git
+.venv
+.superpowers
+.pytest_cache
+.hypothesis
+**/__pycache__
+BricsOnlineNSEIndia
+CF-CRD-*.csv
+data/raw
+data/processed
+data/RestructuringDetails_*.xlsx
+reports
+*.pdf
+docs
+tests

@@ -19,12 +19,14 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from bondval.core.daycount import to_ords
+
 from bondval.core.curve import CurveBook, ParCurve
 from bondval.data.ratings import RatingBook, RatingInfo
 
 
 def _ords(dates) -> np.ndarray:
-    return np.fromiter((d.toordinal() for d in dates), dtype=np.int64, count=len(dates))
+    return to_ords(dates)
 
 
 class MarketStore:
@@ -32,7 +34,7 @@ class MarketStore:
         p = prints.copy()
         p["date"] = [pd.Timestamp(x).date() for x in p["date"]]
         self.prints = p.sort_values(["date", "isin", "bucket"], kind="stable").reset_index(drop=True)
-        self._ords = _ords(self.prints["date"].tolist())
+        self._ords = _ords(self.prints["date"])
         self.bonds = bonds if bonds.index.name == "isin" else bonds.set_index("isin", drop=False)
         self.bonds.index.name = "isin"
         self.ratings = ratings
@@ -61,7 +63,7 @@ class MarketStore:
         self.bonds.reset_index(drop=True).to_parquet(out / "bonds.parquet", index=False)
         self.ratings.events.to_parquet(out / "rating_events.parquet", index=False)
         self.curves.df.to_parquet(out / "curves.parquet", index=False)
-        (out / "dq_report.json").write_text(json.dumps(self.dq, indent=2, default=str))
+        (out / "dq_report.json").write_text(json.dumps(self.dq, indent=2, default=str), encoding="utf-8")
 
     @classmethod
     def load(cls, data_dir: Path) -> MarketStore:
@@ -74,7 +76,7 @@ class MarketStore:
         events = pd.read_parquet(d / "rating_events.parquet")
         events["rating_date"] = [pd.Timestamp(x).date() for x in events["rating_date"]]
         curves = pd.read_parquet(d / "curves.parquet")
-        dq = json.loads((d / "dq_report.json").read_text())
+        dq = json.loads((d / "dq_report.json").read_text(encoding="utf-8"))
         return cls(prints, bonds, RatingBook(events, bonds), CurveBook(curves), dq)
 
 

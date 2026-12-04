@@ -23,3 +23,17 @@ def next_weekday(d: date) -> date:
     while d.weekday() >= 5:
         d += timedelta(days=1)
     return d
+
+
+_EPOCH_ORDINAL = date(1970, 1, 1).toordinal()
+
+
+def to_ords(dates) -> "np.ndarray":
+    """Proleptic Gregorian ordinals (as ``date.toordinal()``) for any sequence of dates, vectorised."""
+    import numpy as np
+    import pandas as pd
+
+    if len(dates) == 0:
+        return np.zeros(0, dtype=np.int64)
+    days = pd.to_datetime(pd.Series(dates).to_numpy() if not isinstance(dates, pd.Series) else dates).to_numpy().astype("datetime64[D]")
+    return days.astype(np.int64) + _EPOCH_ORDINAL

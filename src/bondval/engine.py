@@ -144,12 +144,12 @@ class Engine:
         d.mkdir(parents=True, exist_ok=True)
         self.gbm.save(d / "gbm")
         self.cqr.save(d / "cqr.json")
-        (d / "meta.json").write_text(json.dumps({"peer_halflife_days": self.peer.halflife_days, "data_through": str(self.store.last_date)}))
+        (d / "meta.json").write_text(json.dumps({"peer_halflife_days": self.peer.halflife_days, "data_through": str(self.store.last_date)}), encoding="utf-8")
 
     @classmethod
     def from_artifacts(cls, artifacts_dir: Path, store: MarketStore) -> Engine:
         d = Path(artifacts_dir)
-        meta = json.loads((d / "meta.json").read_text())
+        meta = json.loads((d / "meta.json").read_text(encoding="utf-8"))
         peer = PeerIndex.build(peer_inputs(store), halflife_days=meta["peer_halflife_days"])
         return cls(store, peer, GbmBundle.load(d / "gbm"), MondrianCQR.load(d / "cqr.json"))
 

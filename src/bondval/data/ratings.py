@@ -21,6 +21,8 @@ from typing import Literal
 import numpy as np
 import pandas as pd
 
+from bondval.core.daycount import to_ords
+
 RATING_SCALE = ("AAA", "AA+", "AA", "AA-", "A+", "A", "A-", "BBB+", "BBB", "BBB-", "BB+", "BB", "BB-", "B+", "B", "B-", "C", "D")
 _NOTCH = {g: i + 1 for i, g in enumerate(RATING_SCALE)}
 
@@ -144,15 +146,26 @@ def _state(evs: pd.DataFrame) -> tuple[int, date, str]:
 
 
 def _timeline(events: pd.DataFrame, key: str) -> pd.DataFrame:
-    """Per key, the rating state effective from each event date (inclusive)."""
-    rows = []
-    for k, g in events.sort_values("rating_date").groupby(key, sort=True):
-        cur: dict[str, int] = {}
-        for d, day in g.groupby("rating_date", sort=True):
-            for ag, n in day.groupby("agency")["notch"].max().items():
-                cur[ag] = int(n)
-            rows.append((k, d.toordinal(), max(cur.values()), d, _pick_action(day["action"])))
-    return pd.DataFrame(rows, columns=[key, "ord", "notch", "last_date", "last_action"]).sort_values("ord")
+    """Per key, the rating state effective from each event date (inclusive), vectorised.
+
+    For every (key, event date) the state is the worst over agencies of each agency's latest grade
+    on/before that date (worst grade if an agency filed several on one day).
+    """
+    cols = [key, "ord", "notch", "last_date", "last_action"]
+    if events.empty:
+        return pd.DataFrame(columns=cols)
+    e = pd.DataFrame({"k": events[key].astype(str).to_numpy(), "agency": events["agency"].astype(str).to_numpy(),
+                      "ord": to_ords(events["rating_date"]), "notch": events["notch"].to_numpy(dtype=np.int64),
+                      "pri": events["action"].map(lambda a: _ACTION_PRIORITY.get(a, 9)).to_numpy(), "action": events["action"].to_numpy(dtype=object)})
+    per_agency = e.groupby(["k", "agency", "ord"], sort=True)["notch"].max().reset_index().sort_values("ord", kind="stable")
+    days = e.sort_values(["k", "ord", "pri"], kind="stable").drop_duplicates(["k", "ord"])[["k", "ord", "action"]]
+    grid = days[["k", "ord"]].merge(per_agency[["k", "agency"]].drop_duplicates(), on="k").sort_values("ord", kind="stable")
+    asof = pd.merge_asof(grid, per_agency.rename(columns={"ord": "o2"}), left_on="ord", right_on="o2", by=["k", "agency"], direction="backward")
+    state = asof.groupby(["k", "ord"], sort=True)["notch"].max().reset_index()
+    tl = state.merge(days, on=["k", "ord"])
+    out = pd.DataFrame({key: tl["k"].to_numpy(), "ord": tl["ord"].to_numpy(dtype=np.int64), "notch": tl["notch"].to_numpy(dtype=np.int64),
+                        "last_date": [date.fromordinal(int(o)) for o in tl["ord"]], "last_action": tl["action"].to_numpy()})
+    return out.sort_values("ord", kind="stable").reset_index(drop=True)
 
 
 class RatingBook:
@@ -193,7 +206,7 @@ class RatingBook:
         q = pd.DataFrame(
             {
                 "isin": queries["isin"].astype(str).to_numpy(),
-                "ord": np.array([pd.Timestamp(x).toordinal() for x in queries["date"]], dtype=np.int64),
+                "ord": to_ords(queries["date"]),
                 "_row": np.arange(len(queries)),
             }
         )

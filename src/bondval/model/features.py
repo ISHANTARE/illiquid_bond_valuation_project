@@ -11,6 +11,8 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
+from bondval.core.daycount import to_ords
+
 from bondval.data.store import MarketStore
 from bondval.model.peer import RATING_BUCKETS, PeerIndex, rating_bucket, tenor_buckets
 
@@ -59,7 +61,7 @@ def add_ratings(store: MarketStore, queries: pd.DataFrame) -> pd.DataFrame:
 
 
 def _ords(dates) -> np.ndarray:
-    return np.fromiter((pd.Timestamp(x).toordinal() for x in dates), dtype=np.int64, count=len(dates))
+    return to_ords(dates)
 
 
 def _window_counts(store: MarketStore, keys_q: np.ndarray, ords_q: np.ndarray, by_issuer: bool) -> np.ndarray:

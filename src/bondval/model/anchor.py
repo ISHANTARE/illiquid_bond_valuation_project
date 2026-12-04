@@ -32,6 +32,8 @@ from typing import Literal
 import numpy as np
 import pandas as pd
 
+from bondval.core.daycount import to_ords
+
 from bondval.data.store import MarketStore, MarketView
 from bondval.model.peer import PeerIndex, tenor_bucket, tenor_buckets
 
@@ -106,7 +108,7 @@ def compute_anchor(view: MarketView, peer: PeerIndex, isin: str, bucket: str, te
 
 
 def _ord(dates) -> np.ndarray:
-    return np.fromiter((pd.Timestamp(x).toordinal() for x in dates), dtype=np.int64, count=len(dates))
+    return to_ords(dates)
 
 
 def compute_anchors(store: MarketStore, peer: PeerIndex, queries: pd.DataFrame) -> pd.DataFrame:

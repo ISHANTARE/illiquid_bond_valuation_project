@@ -16,6 +16,8 @@ from datetime import date
 import numpy as np
 import pandas as pd
 
+from bondval.core.daycount import to_ords
+
 from bondval.core.daycount import add_months
 from bondval.core.pricing import clean_price, yield_from_clean
 from bondval.core.schedule import BondTerms
@@ -76,7 +78,7 @@ def prepare(store: MarketStore, peer: PeerIndex) -> tuple[pd.DataFrame, pd.DataF
     curve_asof = asof_curve_rates(store, p["date"], p["tenor_years"].to_numpy(dtype=float))
     actual_spread = (p["yield"].to_numpy(dtype=float) - curve_asof) * 1e4
     y = actual_spread - a["anchor_bp"].to_numpy(dtype=float)
-    ords = np.array([d.toordinal() for d in p["date"]], dtype=np.int64)
+    ords = to_ords(p["date"])
     last = last_daily(p, p["isin"].to_numpy(), ords)
     info = pd.DataFrame(
         {
@@ -89,12 +91,13 @@ def prepare(store: MarketStore, peer: PeerIndex) -> tuple[pd.DataFrame, pd.DataF
     return X, q, y, a, info
 
 
-def run_backtest(store: MarketStore, cfg: BacktestConfig, peer: PeerIndex | None = None) -> pd.DataFrame:
+def run_backtest(store: MarketStore, cfg: BacktestConfig, peer: PeerIndex | None = None, keep: dict | None = None) -> pd.DataFrame:
+    """``keep``, if given, receives the last fold's fitted model under "gbm" (reused for fast serving)."""
     peer = peer or PeerIndex.build(peer_inputs(store))
     X, q, y, a, info = prepare(store, peer)
     p = store.prints
     dates = p["date"].to_numpy()
-    ords = np.array([d.toordinal() for d in dates], dtype=np.int64)
+    ords = to_ords(dates)
     finite = np.isfinite(y)
     groups = cqr_groups(q, a)
     terms = _terms_table(store)
@@ -146,6 +149,8 @@ def run_backtest(store: MarketStore, cfg: BacktestConfig, peer: PeerIndex | None
                       "n_calib": int(len(cal)), "n_test": int(len(test))})
         parts.append(_fold_frame(store, test, q, a, info, groups, anchor_t, point, qa, flags, cov_aci, terms, M))
 
+    if keep is not None and gbm is not None:
+        keep["gbm"] = gbm
     res = pd.concat(parts, ignore_index=True) if parts else pd.DataFrame()
     res.attrs["folds"] = folds
     res.attrs["config"] = asdict(cfg)
@@ -208,9 +213,11 @@ def _fold_frame(store, test, q, a, info, groups, anchor_t, point, qa, flags, cov
     return df
 
 
-def train_serving(store: MarketStore, cfg: BacktestConfig, out_dir, peer: PeerIndex | None = None):
+def train_serving(store: MarketStore, cfg: BacktestConfig, out_dir, peer: PeerIndex | None = None, gbm: GbmBundle | None = None):
     """Serving artifacts: GBM on all prints before the last calibration window, CQR on that window
-    (the most recent ``calib_months`` of data). Saved for ``value``, ``bench`` and ``serve``."""
+    (the most recent ``calib_months`` of data). Saved for ``value``, ``bench`` and ``serve``.
+    With ``gbm`` given (fast mode), that model is reused and only the CQR is refitted on the latest
+    window, which keeps the one-command demo inside its time budget."""
     from datetime import timedelta
 
     from bondval.engine import Engine, train_models
@@ -218,7 +225,15 @@ def train_serving(store: MarketStore, cfg: BacktestConfig, out_dir, peer: PeerIn
     peer = peer or PeerIndex.build(peer_inputs(store))
     calib_end = store.last_date + timedelta(days=1)
     calib_start = add_months(calib_end, -cfg.calib_months)
-    gbm, cqr = train_models(store, peer, calib_start, calib_start, calib_end, fast=cfg.fast, max_train_rows=cfg.max_train_rows)
+    if gbm is None:
+        gbm, cqr = train_models(store, peer, calib_start, calib_start, calib_end, fast=cfg.fast, max_train_rows=cfg.max_train_rows)
+    else:
+        from bondval.engine import cqr_groups, training_frame
+
+        p = store.prints
+        Xc, yc, qc, ac = training_frame(store, peer, p[(p["date"] >= calib_start) & (p["date"] < calib_end)])
+        cqr = MondrianCQR()
+        cqr.fit(gbm.predict_quantiles(Xc), yc, cqr_groups(qc, ac))
     engine = Engine(store, peer, gbm, cqr)
     engine.save(out_dir)
     return engine

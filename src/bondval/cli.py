@@ -32,9 +32,10 @@ def _value(args: argparse.Namespace) -> int:
     from bondval.engine import Engine, Unpriceable, to_jsonable
 
     engine = Engine.load(Path(args.artifacts), Path(args.data))
-    v = engine.value(args.isin, date.fromisoformat(args.as_of), args.ticket)
-    print(json.dumps(to_jsonable(v), indent=2, default=str))
-    return 1 if isinstance(v, Unpriceable) else 0
+    vals = [engine.value(i, date.fromisoformat(args.as_of), args.ticket) for i in args.isin]
+    out = [to_jsonable(v) for v in vals]
+    print(json.dumps(out[0] if len(out) == 1 else out, indent=2, default=str))
+    return 1 if all(isinstance(v, Unpriceable) for v in vals) else 0
 
 
 def _backtest(args: argparse.Namespace) -> int:
@@ -56,13 +57,22 @@ def _backtest(args: argparse.Namespace) -> int:
     if args.test_end:
         cfg.test_end = date.fromisoformat(args.test_end)
     peer = PeerIndex.build(peer_inputs(store))
-    results = run_backtest(store, cfg, peer=peer)
+    keep: dict = {}
+    results = run_backtest(store, cfg, peer=peer, keep=keep)
     out = Path(args.out)
     report = write_report(results, store, cfg, out)
-    train_serving(store, cfg, out / "artifacts", peer=peer)
+    train_serving(store, cfg, out / "artifacts", peer=peer, gbm=keep.get("gbm") if cfg.fast else None)
     h = json.loads((out / "headline.json").read_text(encoding="utf-8"))
     keys = ("test_prints", "cov50", "cov80", "cov90", "cov90_aci", "width90_median_bp", "mae_model_bp", "mae_last_spread_bp", "mae_last_price_yield_bp", "mae_model_price", "mae_last_price")
     print(json.dumps({k: h[k] for k in keys} | {"report": str(report), "seconds": round(time.time() - t0, 1)}, indent=2, default=str))
+    return 0
+
+
+def _report(args: argparse.Namespace) -> int:
+    from bondval.data.store import MarketStore
+    from bondval.eval.report import regenerate
+
+    print(regenerate(Path(args.results), MarketStore.load(Path(args.data))))
     return 0
 
 
@@ -80,7 +90,7 @@ def _parser() -> argparse.ArgumentParser:
     b.set_defaults(func=_build)
 
     v = sub.add_parser("value", help="value one bond as of a date for a ticket size (JSON)")
-    v.add_argument("isin")
+    v.add_argument("isin", nargs="+")
     v.add_argument("--as-of", required=True, help="YYYY-MM-DD; uses market data dated before this day")
     v.add_argument("--ticket", type=float, required=True, help="ticket size in rupees lakh")
     v.add_argument("--data", required=True, help="processed store folder")
@@ -97,6 +107,11 @@ def _parser() -> argparse.ArgumentParser:
     bt.add_argument("--test-end", default=None)
     bt.add_argument("--illiquid-min-days", type=int, default=7)
     bt.set_defaults(func=_backtest)
+
+    rp = sub.add_parser("report", help="regenerate report.md and plots from a saved backtest folder")
+    rp.add_argument("--results", required=True, help="backtest output folder (results.parquet, folds.json)")
+    rp.add_argument("--data", required=True, help="processed store the backtest ran on")
+    rp.set_defaults(func=_report)
 
     for name, help_ in [
         ("bench", "performance benchmarks"),
