@@ -22,7 +22,8 @@ from bondval.data.store import MarketStore
 
 def _bonds(securities: pd.DataFrame, conv: pd.DataFrame) -> pd.DataFrame:
     c = conv.rename(columns={"status": "conv_status"})
-    b = securities.merge(c, on="isin", how="outer")
+    s = securities.rename(columns={"frequency": "nsdl_frequency"})  # conv's inferred frequency wins
+    b = s.merge(c, on="isin", how="outer")
     b["issuer_key"] = b["isin"].map(issuer_key)
     return b.sort_values("isin").set_index("isin", drop=False)
 

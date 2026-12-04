@@ -62,12 +62,16 @@ def _ords(dates) -> np.ndarray:
 
 def _window_counts(store: MarketStore, keys_q: np.ndarray, ords_q: np.ndarray, by_issuer: bool) -> np.ndarray:
     """Sum of n_trades over prints with date in [d - WINDOW_DAYS, d) for each query key."""
-    p = store.prints
-    key = p["isin"].str.slice(3, 7) if by_issuer else p["isin"]
-    daily = pd.DataFrame({"k": key.to_numpy(), "ord": _ords(p["date"]), "n": p["n_trades"].to_numpy(dtype=float)})
-    daily = daily.groupby(["k", "ord"], sort=True)["n"].sum().reset_index()
-    daily["cum"] = daily.groupby("k")["n"].cumsum()
-    right = daily[["k", "ord", "cum"]].sort_values("ord", kind="stable")
+    ck = ("window_counts", by_issuer)
+    right = store.cache.get(ck)
+    if right is None:
+        p = store.prints
+        key = p["isin"].str.slice(3, 7) if by_issuer else p["isin"]
+        daily = pd.DataFrame({"k": key.to_numpy(), "ord": _ords(p["date"]), "n": p["n_trades"].to_numpy(dtype=float)})
+        daily = daily.groupby(["k", "ord"], sort=True)["n"].sum().reset_index()
+        daily["cum"] = daily.groupby("k")["n"].cumsum()
+        right = daily[["k", "ord", "cum"]].sort_values("ord", kind="stable")
+        store.cache[ck] = right
 
     def cum_before(o: np.ndarray) -> np.ndarray:
         left = pd.DataFrame({"k": keys_q, "ord": o, "row": np.arange(len(o))}).sort_values("ord", kind="stable")
@@ -94,8 +98,10 @@ def build_features(store: MarketStore, peer: PeerIndex, queries: pd.DataFrame, a
 
     coupon = (b["coupon"].to_numpy(dtype=float) * 100.0) if "coupon" in b else np.full(n, np.nan)
     coupon = np.where(np.isnan(coupon), b["coupon_pct"].to_numpy(dtype=float), coupon)
-    freq = b["frequency"].to_numpy(dtype=float) if "frequency" in b else np.full(n, np.nan)
+    freq = b["frequency"].to_numpy(dtype=float, na_value=np.nan) if "frequency" in b else np.full(n, np.nan)
     freq = np.where(freq < 0, np.nan, freq)
+    if "nsdl_frequency" in b:  # bonds without inferred conventions (new issues): NSDL's frequency
+        freq = np.where(np.isnan(freq), b["nsdl_frequency"].to_numpy(dtype=float, na_value=np.nan), freq)
     allot = pd.to_datetime(b["allotment_date"]).to_numpy()
     days_issue = (pd.to_datetime(pd.Series(dates)).to_numpy() - allot) / np.timedelta64(1, "D")
 

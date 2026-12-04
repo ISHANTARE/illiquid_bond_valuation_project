@@ -54,7 +54,7 @@ def make_tiny_tables(seed: int = 11):
                 description=f"TINY {c} NCD", coupon_pct=c, face_value=100000.0, issue_size=5e9,
                 allotment_date=pd.Timestamp("2024-01-15"), maturity_date=pd.Timestamp(m), sector="Finance", is_psu=False,
                 issuer_nature="NBFC", status="Active", conv_status="ok" if every else pd.NA, coupon=c / 100,
-                frequency=f, coupon_daycount="fixed", redemption=100.0, maturity=pd.Timestamp(m), perpetual=False, yield_basis="auto",
+                frequency=f if every else pd.NA, nsdl_frequency=f, coupon_daycount="fixed", redemption=100.0, maturity=pd.Timestamp(m), perpetual=False, yield_basis="auto",
             )
             for i, g, m, c, f, every in BONDS
         ]

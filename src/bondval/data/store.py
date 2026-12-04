@@ -38,6 +38,7 @@ class MarketStore:
         self.ratings = ratings
         self.curves = curves
         self.dq = dq
+        self.cache: dict = {}  # derived, date-independent lookup tables (lookups stay strictly before d)
 
     @property
     def first_date(self) -> date:

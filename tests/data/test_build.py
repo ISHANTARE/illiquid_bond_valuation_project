@@ -36,3 +36,15 @@ def test_build_cli_end_to_end(tmp_path):
     assert dq["nse"]["rejected_rows"] == 1
     assert dq["ratings"]["events"] == 1
     assert 0.0 <= dq["conventions"]["trade_weighted"]["ok"] <= 1.0
+
+
+def test_bonds_columns_have_no_merge_suffixes():
+    import pandas as pd
+
+    from bondval.data.build import _bonds
+
+    sec = pd.DataFrame({"isin": ["INE001A07011"], "issuer_key": ["001A"], "frequency": pd.array([12], dtype="Int64"), "coupon_pct": [9.0], "grade": ["AA"]})
+    conv = pd.DataFrame({"isin": ["INE001A07011"], "status": ["ok"], "frequency": [1], "coupon": [0.09]})
+    b = _bonds(sec, conv)
+    assert not [c for c in b.columns if c.endswith(("_x", "_y"))]
+    assert b.loc["INE001A07011", "frequency"] == 1 and b.loc["INE001A07011", "nsdl_frequency"] == 12

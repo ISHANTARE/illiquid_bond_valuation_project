@@ -46,3 +46,18 @@ def test_leakage_poisoning_anchors():
     pd.testing.assert_frame_equal(out[0][0], out[1][0])
     assert out[0][1] == out[1][1]
     assert {a.kind for a in out[0][1]} == {"own", "issuer", "peer"}
+
+
+def test_leakage_poisoning_valuations():
+    from bondval.engine import Engine, train_models
+    from bondval.model.peer import PeerIndex, peer_inputs
+
+    clean = make_tiny_store()
+    peer = PeerIndex.build(peer_inputs(clean))
+    gbm, cqr = train_models(clean, peer, date(2025, 3, 1), date(2025, 3, 1), date(2025, 4, 1), fast=True)
+    vals = []
+    for store in (clean, poison_after(make_tiny_store(), D)):
+        e = Engine(store, PeerIndex.build(peer_inputs(store)), gbm, cqr)
+        vals.append([e.value(i, D, t) for i in store.bonds.index for t in (2.0, 300.0)])
+    assert vals[0] == vals[1]
+    assert sum(type(v).__name__ == "Valuation" for v in vals[0]) >= 8

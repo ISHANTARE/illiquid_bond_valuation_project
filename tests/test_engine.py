@@ -1,0 +1,116 @@
+from datetime import date
+
+import numpy as np
+import pytest
+
+from bondval.core.pricing import clean_price
+from bondval.engine import Engine, Unpriceable, Valuation, train_models
+from bondval.model.gbm import QUANTILES
+from bondval.model.peer import PeerIndex, peer_inputs
+
+AS_OF = date(2025, 6, 11)  # a Wednesday
+
+
+@pytest.fixture(scope="module")
+def engine(tiny_store):
+    peer = PeerIndex.build(peer_inputs(tiny_store))
+    gbm, cqr = train_models(tiny_store, peer, train_end=date(2025, 5, 1), calib_start=date(2025, 5, 1), calib_end=date(2025, 6, 1), fast=True)
+    return Engine(tiny_store, peer, gbm, cqr)
+
+
+def check_invariants(v: Valuation) -> None:
+    for kind in ("spread_bp", "yield", "price"):
+        qs = [v.quantiles[kind][a] for a in QUANTILES]
+        assert all(np.isfinite(qs)), kind
+        assert all(a <= b for a, b in zip(qs, qs[1:])), kind  # monotone
+        med = v.quantiles[kind][0.5]
+        for lo, hi in ((0.05, 0.95), (0.10, 0.90), (0.25, 0.75)):
+            assert v.quantiles[kind][lo] <= med <= v.quantiles[kind][hi]
+    assert all(p > 0 for p in v.quantiles["price"].values())
+    assert np.isfinite(v.clean_price) and v.clean_price > 0
+    assert v.dirty_price == pytest.approx(v.clean_price + v.accrued)
+
+
+def test_valuation_fields_and_invariants(engine):
+    v = engine.value("INE001A07011", AS_OF, 5.0)
+    assert isinstance(v, Valuation)
+    check_invariants(v)
+    assert v.bucket == "retail" and v.settle == date(2025, 6, 12) and v.anchor.kind == "own"
+    terms = engine.terms("INE001A07011")
+    # price quantiles are the mirrored yield quantiles, exactly
+    for a in QUANTILES:
+        assert v.quantiles["price"][a] == clean_price(terms, v.settle, v.quantiles["yield"][round(1 - a, 2)], None)
+    assert v.spread_bp == pytest.approx(v.anchor.spread_bp + v.correction_bp)
+    assert v.yield_ == pytest.approx(v.curve_rate + v.spread_bp / 1e4)
+    assert len(v.top_drivers) == 5 and len(v.comparables) == 1
+
+
+def test_matured(engine):
+    assert engine.value("INE003C07011", date(2026, 12, 31), 5.0) == Unpriceable("matured")
+
+
+def test_unknown_isin(engine):
+    assert engine.value("INE999Z07999", AS_OF, 5.0) == Unpriceable("unknown_isin")
+    assert engine.value("garbage", AS_OF, 5.0) == Unpriceable("unknown_isin")
+
+
+def test_out_of_scope_floating(tiny_store, engine):
+    tiny_store.bonds.loc["INE002B07029", "description"] = "TINY FLOATING RATE NCD"
+    try:
+        assert engine.value("INE002B07029", AS_OF, 5.0) == Unpriceable("out_of_scope:floating")
+    finally:
+        tiny_store.bonds.loc["INE002B07029", "description"] = "TINY 10.8 NCD"
+
+
+@pytest.mark.parametrize("ticket", [0.0, -1.0, float("nan"), float("inf")])
+def test_invalid_ticket(engine, ticket):
+    assert engine.value("INE001A07011", AS_OF, ticket) == Unpriceable("invalid_ticket")
+
+
+def test_weekend_as_of_uses_friday_curve(engine):
+    sat = engine.value("INE001A07011", date(2025, 6, 14), 5.0)
+    sun = engine.value("INE001A07011", date(2025, 6, 15), 5.0)
+    assert sat.curve_date == sun.curve_date == date(2025, 6, 13)
+    assert sat.settle == sun.settle == date(2025, 6, 16)
+
+
+def test_no_curve_far_past(engine):
+    assert engine.value("INE001A07011", date(2019, 1, 1), 5.0) == Unpriceable("as_of_out_of_range")
+
+
+def test_retail_vs_inst_differ(engine):
+    r, i = engine.value("INE001A07011", AS_OF, 1.0), engine.value("INE001A07011", AS_OF, 500.0)
+    assert (r.bucket, i.bucket) == ("retail", "inst")
+    assert r.anchor.sources != i.anchor.sources
+
+
+def test_new_issue_gets_peer_anchor(engine):
+    v = engine.value("INE004D07011", AS_OF, 5.0)
+    assert isinstance(v, Valuation) and v.anchor.kind == "peer" and "terms_from_nsdl" in v.flags
+    check_invariants(v)
+
+
+def test_deterministic(engine):
+    assert engine.value("INE002B07011", AS_OF, 25.0) == engine.value("INE002B07011", AS_OF, 25.0)
+
+
+def test_save_load(engine, tiny_store, tmp_path):
+    engine.save(tmp_path / "artifacts")
+    e2 = Engine.from_artifacts(tmp_path / "artifacts", tiny_store)
+    assert e2.value("INE002B07011", AS_OF, 25.0) == engine.value("INE002B07011", AS_OF, 25.0)
+
+
+def test_cli_value_prints_json(engine, tiny_store, tmp_path, capsys):
+    import json
+
+    from bondval.cli import main
+
+    tiny_store.save(tmp_path / "data")
+    engine.save(tmp_path / "art")
+    rc = main(["value", "INE002B07011", "--as-of", "2025-06-11", "--ticket", "25", "--data", str(tmp_path / "data"), "--artifacts", str(tmp_path / "art")])
+    out = json.loads(capsys.readouterr().out)
+    assert rc == 0 and out["isin"] == "INE002B07011" and out["bucket"] == "mid"
+    assert set(out["quantiles"]["price"]) == {f"{a:.2f}" for a in QUANTILES}
+    assert out["anchor"]["kind"] in ("own", "issuer", "peer")
+    rc = main(["value", "INE999Z07999", "--as-of", "2025-06-11", "--ticket", "25", "--data", str(tmp_path / "data"), "--artifacts", str(tmp_path / "art")])
+    assert rc == 1 and json.loads(capsys.readouterr().out) == {"unpriceable": "unknown_isin"}
