@@ -31,3 +31,18 @@ def test_poison_actually_changes_later_views():
     clean, dirty = make_tiny_store(), poison_after(make_tiny_store(), D)
     later = date(2025, 5, 2)
     assert not _view_snapshot(clean, later)[0].equals(_view_snapshot(dirty, later)[0])
+
+
+def test_leakage_poisoning_anchors():
+    from bondval.model.anchor import compute_anchor, compute_anchors
+    from bondval.model.peer import PeerIndex, peer_inputs
+
+    out = []
+    for store in (make_tiny_store(), poison_after(make_tiny_store(), D)):
+        peer = PeerIndex.build(peer_inputs(store))
+        q = pd.DataFrame([dict(isin=i, date=D, bucket=b, tenor_years=3.0, rb="A") for i in store.bonds.index for b in ("retail", "inst")])
+        scalar = [compute_anchor(store.as_of(D), peer, r.isin, r.bucket, r.tenor_years, r.rb) for r in q.itertuples()]
+        out.append((compute_anchors(store, peer, q), scalar))
+    pd.testing.assert_frame_equal(out[0][0], out[1][0])
+    assert out[0][1] == out[1][1]
+    assert {a.kind for a in out[0][1]} == {"own", "issuer", "peer"}
