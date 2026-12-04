@@ -16,3 +16,8 @@ Every entry records a flaw introduced or missed by the AI assistant (Claude, via
 - **Flaw:** the first hand reconciliation priced a 3-month bond with compound yield `(1+y)^(d/365)` and was off by 0.065 per ₹100.
 - **Diagnosis:** NSE quotes bonds with ≤ 1 year residual life on a simple (money-market) yield basis `1 + y·d/365`; this reproduces NSE's clean prices exactly (LIC HF 7.73% 2027: 99.8180 and 99.8016).
 - **Fix:** `basis="auto"` in the pricing core (simple ≤ 365 days, compound beyond), pinned by `tests/core/test_pricing.py` on real trades.
+
+## 4. Wrong expected trade count would have endorsed deleting 830 k real trades (2026-12-04, Claude Code)
+- **Flaw:** the build plan stated the deduped CBRICS total should be "about 3.68 M, slightly more than exact-dedupe's 3,684,357". The correct per-file max-multiplicity dedupe gives **4,511,643** (+22%). Had the plan's number been trusted, the obvious "fix" was to fall back to exact dedupe, deleting ~827 k genuine trades.
+- **Diagnosis:** compared multiplicities of identical rows across overlapping, independently downloaded files: of 660,074 rows present in more than one file, only 2 differ in within-file multiplicity. NSE's export reproduces the repeats deterministically, so they are real trades: 97% RFQ, median ticket ₹0.2 lakh (many retail clients filling at the same price in the same minute).
+- **Fix:** kept the max-multiplicity rule; corrected the expectation; the duplicate-preservation behaviour is pinned by `tests/data/test_nse.py::test_duplicate_within_file_preserved`. Retail-ticket pricing depends on these prints.

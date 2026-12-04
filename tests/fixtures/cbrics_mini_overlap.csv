@@ -1,0 +1,3 @@
+Seller Deal Type, Buyer Deal Type, ISIN, Listed / Unlisted Security, Issuer Name,Coupon,Issue Description,Price,Yield,Yield Type,Outside Yield Range,Put/Call Date,Trade Value in Rs. Lacs,Trade Date & Time,Settlement Date,Reported trade/Trade executed on RFQ platform,Remarks,Settlement Status
+Brokered,,INE134E08LB1,Listed,POWER FINANCE CORPORATION LIMITED,5.47,POWER FINANCE CORPORATION LTD. SR 206 5.47 BD 19AG23 FVRS10LAC,101.0848,5,YTM,,,2500.00,14-01-2021 12:10:00,15-01-2021,Reported,,Settled
+Direct,Direct,INE115A07RE1,Listed,LIC HOUSING FINANCE LIMITED,7.73,LIC HOUSING FINANCE LTD SR TR 7.73 NCD 18MR27 FVRS1LAC,99.8180,7.94,YTM,,,10.00,02-12-2026 14:05:12,03-12-2026,RFQ,,Settled

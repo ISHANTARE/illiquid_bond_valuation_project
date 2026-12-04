@@ -3,3 +3,4 @@
 *.xls binary
 *.parquet binary
 *.png binary
+tests/fixtures/** -text
