@@ -192,7 +192,10 @@ class PeerIndex:
         return self._vec(rbs, tbs, _ords(dates), "disp")[0]
 
     def deltas(self, rbs, tbs, d0s, d1s) -> np.ndarray:
-        o0, o1 = _ords(d0s), _ords(d1s)
+        return self.deltas_ords(rbs, tbs, _ords(d0s), _ords(d1s))
+
+    def deltas_ords(self, rbs, tbs, o0: np.ndarray, o1: np.ndarray) -> np.ndarray:
+        """``deltas`` with dates given as proleptic ordinals."""
         v0, depth = self._vec(rbs, tbs, o0, "level")
         out = np.zeros(len(o0))
         rbs = np.asarray(rbs, dtype=object)

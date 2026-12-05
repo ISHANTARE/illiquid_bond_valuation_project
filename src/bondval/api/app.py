@@ -1,22 +1,41 @@
-"""FastAPI service: valuation endpoints plus a static, dependency-free valuation UI."""
+"""FastAPI service: valuation endpoints, the tools behind the UI's other views, and the static UI.
+
+Views served by ``static/``: value one bond, value many at once, backtest reports, speed benchmarks,
+data quality and independent checks. Long-running actions (a new backtest, a benchmark run, a
+rebuild from raw files, the verification script) run as background jobs, one at a time, as fixed
+``bondval`` command lines; ``read_only=True`` (``bondval serve --read-only``) turns them off.
+"""
 
 from __future__ import annotations
 
-from datetime import date, timedelta
-from functools import lru_cache
+import json
+import re
+import sys
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from fastapi import FastAPI
+from fastapi import Body, FastAPI
 from fastapi.responses import FileResponse, JSONResponse
+
 from fastapi.staticfiles import StaticFiles
 
+from bondval.api.jobs import JobBusy, JobRunner
+from bondval.data.conventions import USABLE
 from bondval.engine import Engine, Unpriceable, Valuation, to_jsonable
 
 STATIC = Path(__file__).parent / "static"
 _REF_COLS = ["isin", "issuer_name", "description", "coupon_pct", "frequency", "maturity_date", "face_value", "issue_size",
              "grade", "rating_raw", "sector", "issuer_nature", "is_psu", "conv_status", "yield_basis"]
+MAX_BATCH = 10_000
+_FILE_RE = re.compile(r"^[A-Za-z0-9_.-]+\.(png|md|json)$")
+_UI_RUN_RE = re.compile(r"^backtest-[0-9]{8}-[0-9]{6}$")
+DOCS = {"benchmarks": "docs/benchmarks.md", "verification": "docs/verification.md", "sensitivity": "docs/results/sensitivity.md",
+        "sources": "data/SOURCES.md"}
+REPORT_DIRS = {"published": ("Published full run (docs/results/full)", "docs/results/full"),
+               "full": ("Local full run (reports/full)", "reports/full"),
+               "demo": ("Demo run used for serving (reports/fast)", "reports/fast")}
 
 
 def _clean(v):
@@ -38,30 +57,54 @@ def _clean(v):
     return v
 
 
-def _parse_ticket(ticket: str) -> float | None:
+def _parse_ticket(ticket) -> float | None:
     try:
-        return float(ticket)
+        t = float(ticket)
+    except (TypeError, ValueError):
+        return None
+    return t if np.isfinite(t) and t > 0 else None
+
+
+def _parse_date(s) -> date | None:
+    try:
+        return date.fromisoformat(str(s))
     except (TypeError, ValueError):
         return None
 
 
-def create_app(engine: Engine) -> FastAPI:
-    app = FastAPI(title="bondval", description="Illiquid Indian corporate bond valuation with calibrated uncertainty")
-    store = engine.store
+def _err(status: int, msg: str) -> JSONResponse:
+    return JSONResponse(status_code=status, content={"error": msg})
 
+
+def create_app(engine: Engine, data_dir: Path | None = None, artifacts_dir: Path | None = None, root: Path | None = None,
+               read_only: bool = False) -> FastAPI:
+    """``data_dir``/``artifacts_dir`` are where ``engine`` was loaded from (needed to reload it and to
+    run jobs on the same data); ``root`` is the project folder jobs run in and reports are read from."""
+    app = FastAPI(title="bondval", description="Illiquid Indian corporate bond valuation with calibrated uncertainty")
+    root = Path(root) if root else Path.cwd()
+    state = {"engine": engine}
+    runner = JobRunner(root / "reports" / "ui" / "logs", cwd=root)
+    history_cache: dict = {}
+
+    def eng() -> Engine:
+        return state["engine"]
+
+    def raw_available() -> bool:
+        return all((root / "data" / "raw" / d).is_dir() for d in ("nse", "fbil", "nsdl"))
+
+    # ------------------------------------------------------------------ valuation
     def value(isin: str, as_of: str, ticket: str) -> Valuation | Unpriceable:
-        try:
-            d = date.fromisoformat(as_of)
-        except (TypeError, ValueError):
+        d = _parse_date(as_of)
+        if d is None:
             return Unpriceable("as_of_out_of_range")
         t = _parse_ticket(ticket)
         if t is None:
             return Unpriceable("invalid_ticket")
-        return engine.value(isin.strip().upper(), d, t)
+        return eng().value(isin.strip().upper(), d, t)
 
     @app.get("/health")
     def health():
-        return {"status": "ok", "data_through": str(store.last_date)}
+        return {"status": "ok", "data_through": str(eng().store.last_date)}
 
     @app.get("/value")
     def get_value(isin: str, as_of: str, ticket: str = "5"):
@@ -72,41 +115,241 @@ def create_app(engine: Engine) -> FastAPI:
 
     @app.get("/bond/{isin}")
     def bond(isin: str):
+        store = eng().store
         isin = isin.strip().upper()
         if isin not in store.bonds.index:
-            return JSONResponse(status_code=404, content={"error": f"{isin} is not in the reference data"})
+            return _err(404, f"{isin} is not in the reference data")
         b = store.bonds.loc[isin]
         ref = {c: _clean(b.get(c)) for c in _REF_COLS if c in b.index}
-        p = store.prints[store.prints["isin"] == isin].tail(50)
+        p = store.prints.iloc[store.rows_of(isin)].tail(50)
         prints = [{c: _clean(r[c]) for c in ("date", "bucket", "n_trades", "value_lakh", "yield", "price", "spread_bp", "yield_type")}
                   for _, r in p.iterrows()]
         return {"reference": ref, "prints": prints}
 
-    @lru_cache(maxsize=256)
-    def history(isin: str, days: int, ticket: float) -> dict:
-        end = store.last_date + timedelta(days=1)
+    def history(isin: str, days: int, ticket: float, end: date | None = None) -> dict:
+        e = eng()
+        end = end or e.store.last_date + timedelta(days=1)
+        key = (isin, days, ticket, end)
+        if key in history_cache:
+            return history_cache[key]
         start = end - timedelta(days=days - 1)
-        vals = []
-        d = start
-        while d <= end:
-            if d.weekday() < 5:
-                v = engine.value(isin, d, ticket)
-                if isinstance(v, Valuation):
-                    qp = v.quantiles["price"]
-                    vals.append({"date": d.isoformat(), "price": v.clean_price, "q05": qp[0.05], "q25": qp[0.25], "q50": qp[0.5],
-                                 "q75": qp[0.75], "q95": qp[0.95], "spread_bp": v.spread_bp})
-            d += timedelta(days=1)
-        p = store.prints[(store.prints["isin"] == isin) & (store.prints["date"] >= start)]
+        dates = [start + timedelta(days=k) for k in range(days) if (start + timedelta(days=k)).weekday() < 5]
+        h = e.value_history(isin, dates, ticket)
+        h = h[h["status"] == "ok"]
+        vals = [{"date": r.date.isoformat(), "price": r.clean_price, "q05": r.price_q05, "q25": r.price_q25, "q50": r.price_q50,
+                 "q75": r.price_q75, "q95": r.price_q95, "spread_bp": r.spread_bp} for r in h.itertuples(index=False)]
+        p = e.store.prints.iloc[e.store.rows_of(isin)]
+        p = p[(p["date"] >= start) & (p["date"] <= end)]
         prints = [{"date": r["date"].isoformat(), "price": _clean(r["price"]), "bucket": r["bucket"], "value_lakh": _clean(r["value_lakh"]),
                    "spread_bp": _clean(r["spread_bp"])} for _, r in p.iterrows()]
-        return {"isin": isin, "ticket": ticket, "valuations": vals, "prints": prints}
+        out = {"isin": isin, "ticket": ticket, "valuations": vals, "prints": prints}
+        if len(history_cache) > 256:
+            history_cache.clear()
+        history_cache[key] = out
+        return out
 
     @app.get("/history/{isin}")
-    def get_history(isin: str, days: int = 60, ticket: str = "5"):
+    def get_history(isin: str, days: int = 60, ticket: str = "5", end: str | None = None):
+        """Daily valuations over ``days`` calendar days ending on ``end`` (default: the day after the data)."""
         t = _parse_ticket(ticket)
-        if t is None or not np.isfinite(t) or t <= 0:
+        if t is None:
             return JSONResponse(status_code=422, content={"unpriceable": "invalid_ticket"})
-        return history(isin.strip().upper(), int(min(max(days, 5), 370)), t)
+        e = _parse_date(end) if end else None
+        if end and e is None:
+            return _err(400, "end must be YYYY-MM-DD")
+        return history(isin.strip().upper(), int(min(max(days, 5), 370)), t, e)
+
+    # ------------------------------------------------------------------ many bonds at once
+    @app.get("/api/info")
+    def info():
+        e = eng()
+        b = e.store.bonds
+        return {"data_dir": str(data_dir) if data_dir else None, "artifacts_dir": str(artifacts_dir) if artifacts_dir else None,
+                "first_date": str(e.store.first_date), "data_through": str(e.store.last_date),
+                "prints": int(len(e.store.prints)), "bonds_with_terms": int(b["conv_status"].isin(USABLE).sum()),
+                "raw_available": raw_available(), "jobs_enabled": not read_only}
+
+    @app.get("/api/universe")
+    def universe(days: int = 30, as_of: str | None = None):
+        """ISINs that traded in the ``days`` before ``as_of`` (default: the end of the data), most recent first."""
+        e = eng()
+        end = _parse_date(as_of) if as_of else e.store.last_date + timedelta(days=1)
+        if end is None:
+            return _err(400, "as_of must be YYYY-MM-DD")
+        days = int(min(max(days, 1), 3650))
+        p = e.store.prints.iloc[: e.store.n_before(end)]
+        p = p[p["date"] >= end - timedelta(days=days)]
+        isins = list(dict.fromkeys(p["isin"].to_numpy()[::-1]))
+        usable = set(e.store.bonds.index[e.store.bonds["conv_status"].isin(USABLE)])
+        return {"as_of": str(end), "days": days, "isins": [i for i in isins if i in usable][:MAX_BATCH]}
+
+    @app.post("/api/batch")
+    def batch(payload: dict = Body(...)):
+        e = eng()
+        raw = payload.get("isins") or []
+        if isinstance(raw, str):
+            raw = re.split(r"[\s,;]+", raw)
+        isins = list(dict.fromkeys(str(i).strip().upper() for i in raw if str(i).strip()))
+        if not isins:
+            return _err(400, "give at least one ISIN")
+        if len(isins) > MAX_BATCH:
+            return _err(400, f"at most {MAX_BATCH:,} ISINs per batch")
+        d = _parse_date(payload.get("as_of"))
+        if d is None:
+            return _err(400, "as_of must be YYYY-MM-DD")
+        t = _parse_ticket(payload.get("ticket", 5))
+        if t is None:
+            return _err(400, "ticket must be a positive number of rupees lakh")
+        df = e.value_batch(isins, d, t)
+        name_col = "issuer_name" if "issuer_name" in e.store.bonds.columns else "description"
+        names = e.store.bonds[name_col].reindex(df["isin"].to_numpy()).to_numpy() if name_col in e.store.bonds.columns else [None] * len(df)
+        cols = ("isin", "status", "clean_price", "price_q05", "price_q95", "yield", "spread_bp", "anchor_kind")
+        rows = [{"name": _clean(name), **{c: _clean(r[c]) for c in cols}} for r, name in zip(df.to_dict("records"), names)]
+        return {"as_of": str(d), "ticket": t, "n": len(rows), "n_priced": int((df["status"] == "ok").sum()), "rows": rows}
+
+    # ------------------------------------------------------------------ reports and documents
+    def report_dir(rid: str) -> Path | None:
+        if rid in REPORT_DIRS:
+            return root / REPORT_DIRS[rid][1]
+        if rid.startswith("ui-") and _UI_RUN_RE.match(rid[3:]):
+            return root / "reports" / "ui" / rid[3:]
+        return None
+
+    def report_entry(rid: str, label: str, folder: Path) -> dict | None:
+        h = folder / "headline.json"
+        if not h.exists():
+            return None
+        try:
+            headline = json.loads(h.read_text(encoding="utf-8"))
+            config = json.loads((folder / "config.json").read_text(encoding="utf-8")) if (folder / "config.json").exists() else {}
+        except (OSError, ValueError):
+            return None
+        return {"id": rid, "label": label, "created": datetime.fromtimestamp(h.stat().st_mtime).isoformat(timespec="minutes"),
+                "headline": headline, "config": config}
+
+    @app.get("/api/reports")
+    def reports():
+        out = [r for rid, (label, rel) in REPORT_DIRS.items() if (r := report_entry(rid, label, root / rel))]
+        ui = root / "reports" / "ui"
+        if ui.is_dir():
+            for f in sorted(ui.iterdir(), reverse=True):
+                when = datetime.strptime(f.name[9:], "%Y%m%d-%H%M%S").strftime("%d %b %Y, %H:%M") if _UI_RUN_RE.match(f.name) else ""
+                if f.is_dir() and when and (r := report_entry(f"ui-{f.name}", f"Run from this page, {when}", f)):
+                    out.append(r)
+        return {"reports": out}
+
+    @app.get("/api/reports/{rid}/files/{name}")
+    def report_file(rid: str, name: str):
+        folder = report_dir(rid)
+        if folder is None or not _FILE_RE.match(name):
+            return _err(404, "no such report file")
+        f = (folder / name).resolve()
+        if f.parent != folder.resolve() or not f.is_file():
+            return _err(404, "no such report file")
+        return FileResponse(f)
+
+    @app.get("/api/docs/{name}")
+    def doc(name: str):
+        rel = DOCS.get(name)
+        f = root / rel if rel else None
+        if f is None or not f.is_file():
+            return _err(404, f"no document {name!r}")
+        return {"name": name, "path": rel, "modified": datetime.fromtimestamp(f.stat().st_mtime).isoformat(timespec="minutes"),
+                "markdown": f.read_text(encoding="utf-8")}
+
+    @app.get("/api/data")
+    def data_report():
+        e = eng()
+        b = e.store.bonds
+        tiers = b["conv_status"].value_counts(dropna=False)
+        return {"dir": str(data_dir) if data_dir else None, "first_date": str(e.store.first_date), "data_through": str(e.store.last_date),
+                "prints": int(len(e.store.prints)), "bonds": int(len(b)), "bonds_traded": int(e.store.prints["isin"].nunique()),
+                "convention_tiers": {("none" if pd.isna(k) else str(k)): int(v) for k, v in tiers.items()},
+                "curves": {"first": str(e.store.curves.dates[0]), "last": str(e.store.curves.dates[-1]), "days": len(e.store.curves.dates)},
+                "dq": e.store.dq, "raw_available": raw_available()}
+
+    # ------------------------------------------------------------------ jobs
+    def job_argv(kind: str, params: dict) -> tuple[list[str], str | None] | JSONResponse:
+        py = [sys.executable, "-m", "bondval.cli"]
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        d = str(data_dir) if data_dir else "data/processed"
+        a = str(artifacts_dir) if artifacts_dir else "reports/fast/artifacts"
+        if kind == "backtest":
+            mode = params.get("mode", "fast")
+            if mode not in ("fast", "full"):
+                return _err(400, "mode must be fast or full")
+            argv = py + ["backtest", "--data", d, f"--{mode}", "--out", f"reports/ui/backtest-{stamp}"]
+            for k in ("test_start", "test_end"):
+                if params.get(k):
+                    v = _parse_date(params[k])
+                    if v is None:
+                        return _err(400, f"{k} must be YYYY-MM-DD")
+                    argv += [f"--{k.replace('_', '-')}", v.isoformat()]
+            return argv, f"ui-backtest-{stamp}"
+        if kind == "bench":
+            return py + ["bench", "--data", d, "--artifacts", a, "--out", f"reports/ui/bench-{stamp}.md",
+                         "--n-kernel", "200000", "--n-single", "200", "--n-api", "100"], f"reports/ui/bench-{stamp}.md"
+        if kind in ("build", "verify"):
+            if not raw_available():
+                return _err(412, "needs the raw NSE, FBIL and NSDL files under data/raw/ (see data/SOURCES.md)")
+            if kind == "build":
+                return py + ["build", "--out", "data/processed"], "data/processed"
+            if not (root / "tools" / "verify.py").is_file() or not (root / "data" / "processed" / "prints.parquet").is_file():
+                return _err(412, "needs tools/verify.py and a built data/processed store")
+            return [sys.executable, "tools/verify.py", "--out", f"reports/ui/verification-{stamp}.md"], f"reports/ui/verification-{stamp}.md"
+        return _err(404, f"unknown job {kind!r}")
+
+    @app.post("/api/jobs/{kind}")
+    def start_job(kind: str, params: dict = Body(default={})):
+        if read_only:
+            return _err(403, "jobs are turned off (server started with --read-only)")
+        built = job_argv(kind, params or {})
+        if isinstance(built, JSONResponse):
+            return built
+        argv, output = built
+        try:
+            job = runner.start(kind, argv, output)
+        except JobBusy as exc:
+            return _err(409, str(exc))
+        return job.to_dict()
+
+    @app.get("/api/jobs")
+    def jobs():
+        return {"jobs": [j.to_dict(tail_lines=3) for j in sorted(runner.jobs.values(), key=lambda j: -j.started)]}
+
+    @app.get("/api/jobs/{jid}")
+    def job(jid: str):
+        j = runner.get(jid)
+        return j.to_dict() if j else _err(404, "no such job")
+
+    @app.get("/api/jobs/{jid}/output")
+    def job_output(jid: str):
+        j = runner.get(jid)
+        if j is None or not j.output or not j.output.endswith(".md"):
+            return _err(404, "this job has no text output")
+        f = root / j.output
+        if j.state != "done" or not f.is_file():
+            return _err(404, "output not ready")
+        return {"path": j.output, "markdown": f.read_text(encoding="utf-8")}
+
+    @app.post("/api/reload")
+    def reload():
+        """Reload the store and models from disk (after a rebuild or a new backtest)."""
+        if read_only:
+            return _err(403, "reload is turned off (server started with --read-only)")
+        if data_dir is None or artifacts_dir is None:
+            return _err(412, "server was not started from folders it can reload")
+        state["engine"] = Engine.load(Path(artifacts_dir), Path(data_dir))
+        history_cache.clear()
+        return info()
+
+    @app.middleware("http")
+    async def revalidate_ui(request, call_next):
+        """The UI's files change between versions: make browsers revalidate them (cheap 304s when unchanged)."""
+        response = await call_next(request)
+        if request.url.path == "/" or request.url.path.startswith("/static/"):
+            response.headers["Cache-Control"] = "no-cache"
+        return response
 
     @app.get("/")
     def index():

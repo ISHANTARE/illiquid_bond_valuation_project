@@ -26,7 +26,7 @@ from bondval.data.prints import size_bucket
 from bondval.data.ratings import RatingInfo
 from bondval.data.store import MarketStore
 from bondval.model.anchor import Anchor, compute_anchor, compute_anchors, daily_spreads
-from bondval.model.conformal import MondrianCQR, staleness_bucket
+from bondval.model.conformal import MondrianCQR, staleness_bucket, staleness_buckets
 from bondval.model.features import FEATURES, add_ratings, build_features, queries_from_prints
 from bondval.model.gbm import QUANTILES, GbmBundle
 from bondval.model.peer import PeerIndex, peer_inputs, rating_bucket
@@ -97,7 +97,7 @@ def training_frame(store: MarketStore, peer: PeerIndex, prints: pd.DataFrame) ->
 
 
 def cqr_groups(q: pd.DataFrame, a: pd.DataFrame) -> pd.DataFrame:
-    return pd.DataFrame({"rating_bucket": q["rb"].to_numpy(), "staleness": [staleness_bucket(None if pd.isna(x) else int(x)) for x in a["anchor_age"]]})
+    return pd.DataFrame({"rating_bucket": q["rb"].to_numpy(), "staleness": staleness_buckets(a["anchor_age"])})
 
 
 def train_models(store: MarketStore, peer: PeerIndex, train_end: date, calib_start: date, calib_end: date,
@@ -139,6 +139,11 @@ class Engine:
     def __init__(self, store: MarketStore, peer: PeerIndex, gbm: GbmBundle, cqr: MondrianCQR) -> None:
         self.store, self.peer, self.gbm, self.cqr = store, peer, gbm, cqr
         self.aci_alpha: float | None = None  # adaptive miscoverage for the 90% band, carried over from the backtest
+        self._static: dict = {}  # per-bond (scope refusal, terms, flags); the bond table is read-only while serving
+
+    def clear_caches(self) -> None:
+        """Forget per-bond derived facts (only needed after editing ``store.bonds`` in place)."""
+        self._static.clear()
 
     # -- persistence
     def save(self, artifacts_dir: Path) -> None:
@@ -186,7 +191,7 @@ class Engine:
         return BondTerms(isin, float(cpn) / 100.0, int(freq), pd.Timestamp(mat).date()), ["terms_from_nsdl"]
 
     # -- valuation
-    def _context(self, isin, as_of, ticket_lakh, view=None, last_prints: pd.DataFrame | None = None):
+    def _context(self, isin, as_of, ticket_lakh):
         """Input checks shared by ``value`` and ``value_batch``: an Unpriceable or the pricing context."""
         if not _finite_positive(ticket_lakh):
             return Unpriceable("invalid_ticket")
@@ -196,29 +201,29 @@ class Engine:
             return Unpriceable("as_of_out_of_range")
         if not isinstance(isin, str) or len(isin) != 12 or isin not in self.store.bonds.index:
             return Unpriceable("unknown_isin")
-        b = self.store.bonds.loc[isin]
-        reason = scope_reason(b.get("description") if not _na(b.get("description")) else "", b.get("rating_raw") if not _na(b.get("rating_raw")) else None, None)
+        static = self._static.get(isin)
+        if static is None:  # date-independent per-bond facts, derived once
+            b = self.store.bonds.loc[isin]
+            reason = scope_reason(b.get("description") if not _na(b.get("description")) else "", b.get("rating_raw") if not _na(b.get("rating_raw")) else None, None)
+            static = self._static[isin] = (reason, *self._terms(isin))
+        reason, terms, base_flags = static
         if reason:
             return Unpriceable(f"out_of_scope:{reason}")
-        terms, flags = self._terms(isin)
         if terms is None:
             return Unpriceable("unreconciled_conventions")
+        flags = list(base_flags)
         settle = next_weekday(as_of)
         if terms.maturity <= settle:
             return Unpriceable("matured")
         if as_of <= self.store.first_date or as_of > self.store.last_date + timedelta(days=MAX_DATA_AGE_DAYS):
             return Unpriceable("as_of_out_of_range")
-        view = view or self.store.as_of(as_of)
+        view = self.store.as_of(as_of)
         try:
             curve = view.curve
         except NoCurveError:
             return Unpriceable("no_curve")
         workout, workout_type = terms.maturity, "YTC" if terms.perpetual else "YTM"
-        if last_prints is None:
-            own = view.prints[view.prints["isin"] == isin]
-            last = own.iloc[-1] if len(own) else None
-        else:
-            last = last_prints.loc[isin] if isin in last_prints.index else None
+        last = view.last_print_of(isin)
         if last is not None and "yield_source" in last.index and last["yield_source"] == "nse":
             flags.append("price_conventions_unverified")  # our inferred conventions did not reproduce NSE's latest print
         if last is not None and last["yield_type"] in ("YTC", "YTP") and settle < last["workout"] < terms.maturity:
@@ -227,8 +232,13 @@ class Engine:
         return dict(as_of=as_of, terms=terms, flags=flags, settle=settle, workout=workout, workout_type=workout_type, view=view, curve=curve)
 
     def value_batch(self, isins, as_of: date, ticket_lakh: float) -> pd.DataFrame:
-        """Vectorised valuation of many bonds (see ``_value_batch``)."""
+        """Vectorised valuation of many bonds on one date (see ``_value_rows``)."""
         return _value_batch(self, list(isins), as_of, ticket_lakh)
+
+    def value_history(self, isin: str, dates, ticket_lakh: float) -> pd.DataFrame:
+        """One bond valued on each of ``dates`` (each with only the data before it), in one vectorised pass."""
+        dates = list(dates)
+        return _value_rows(self, [isin] * len(dates), dates, ticket_lakh)
 
     def value(self, isin, as_of, ticket_lakh) -> Valuation | Unpriceable:
         ctx = self._context(isin, as_of, ticket_lakh)
@@ -252,8 +262,9 @@ class Engine:
                           "anchor_age": pd.array([anchor.age_days], dtype="Int64"), "anchor_n_sources": [len(anchor.sources)],
                           "anchor_move_bp": [anchor.move_bp], "anchor_same_bucket": [np.nan if anchor.same_bucket is None else float(anchor.same_bucket)]})
         X = build_features(self.store, self.peer, q, a)
-        correction = float(self.gbm.predict_point(X)[0])
-        qa, cqr_flags = self.cqr.apply(self.gbm.predict_quantiles(X), pd.DataFrame({"rating_bucket": [rb], "staleness": [staleness_bucket(anchor.age_days)]}),
+        M = self.gbm.matrix(X)  # convert once for all nine predictions
+        correction = float(self.gbm.predict_point(M)[0])
+        qa, cqr_flags = self.cqr.apply(self.gbm.predict_quantiles(M), pd.DataFrame({"rating_bucket": [rb], "staleness": [staleness_bucket(anchor.age_days)]}),
                                         alphas=self._alphas())
         spread_q = anchor.spread_bp + qa[0]
         spread = anchor.spread_bp + correction
@@ -269,7 +280,7 @@ class Engine:
         }
         cp = clean_price(terms, settle, y, wk)
         acc = accrued(terms, settle)
-        contrib = self.gbm.contributions(X)[0][:-1]
+        contrib = self.gbm.contributions(M)[0][:-1]
         top = sorted(zip(FEATURES, contrib.tolist()), key=lambda t: -abs(t[1]))[:5]
 
         flags += [f"anchor:{anchor.kind}", cqr_flags[0]]
@@ -289,9 +300,9 @@ class Engine:
     @staticmethod
     def _comparables(view, anchor: Anchor) -> list[dict]:
         out = []
-        p = view.prints
         for isin, d, bucket in anchor.sources:
-            rows = p[(p["isin"] == isin) & (p["date"] == d)]
+            rows = view.prints_of(isin)
+            rows = rows[rows["date"] == d]
             if bucket != "day":
                 rows = rows[rows["bucket"] == bucket]
                 s = float(rows["spread_bp"].iloc[-1])
@@ -326,66 +337,59 @@ def to_jsonable(v: Valuation | Unpriceable) -> dict:
     return out
 
 
-def _simple_flag(terms: BondTerms, rows: list[tuple[float, float]]) -> bool:
-    from bondval.core.kernels import simple_flag
-
-    return simple_flag(terms.yield_basis, rows)
+PRICE_COLS = tuple(f"price_q{int(round(a_ * 100)):02d}" for a_ in QUANTILES)
 
 
 def _value_batch(self: Engine, isins, as_of: date, ticket_lakh: float) -> pd.DataFrame:
-    """Vectorised valuation of many bonds as of one date for one ticket size (Numba pricing).
+    """Vectorised valuation of many bonds as of one date for one ticket size (see ``_value_rows``)."""
+    return _value_rows(self, list(isins), [as_of] * len(isins), ticket_lakh)
 
-    Same rules as ``Engine.value``; returns one row per ISIN with ``status`` "ok" or the refusal
-    reason, plus spread/yield/clean price, the 5%/95% price quantiles and the anchor kind.
-    """
-    from bondval.core.kernels import dirty_price_batch, pack_cashflows
-    from bondval.core.schedule import cashflows
 
-    view = self.store.as_of(as_of)
-    last = view.prints.groupby("isin", sort=False).tail(1).set_index("isin")[["yield_type", "workout"]]
-    ctxs = [self._context(i, as_of, ticket_lakh, view=view, last_prints=last) for i in isins]
-    out = pd.DataFrame({"isin": list(isins), "status": [c.reason if isinstance(c, Unpriceable) else "ok" for c in ctxs]})
-    ok = [k for k, c in enumerate(ctxs) if not isinstance(c, Unpriceable)]
-    for col in ("spread_bp", "yield", "clean_price", "price_q05", "price_q95", "anchor_bp"):
+def _value_rows(self: Engine, isins, dates, ticket_lakh: float) -> pd.DataFrame:
+    """Vectorised valuation of (ISIN, date) pairs for one ticket size: the rules and numbers of
+    ``Engine.value`` (anchors, features and conformal ranges in one pass, Numba pricing). One row per
+    pair with ``status`` "ok" or the refusal reason, spread/yield/clean price, every price quantile
+    (``price_q05`` ... ``price_q95``) and the anchor."""
+    from bondval.core.kernels import row_pricer
+
+    ctxs = [self._context(i, d, ticket_lakh) for i, d in zip(isins, dates)]
+    out = pd.DataFrame({"isin": list(isins), "date": [c["as_of"] if isinstance(c, dict) else d for c, d in zip(ctxs, dates)],
+                        "status": [c.reason if isinstance(c, Unpriceable) else "ok" for c in ctxs]})
+    for col in ("spread_bp", "yield", "clean_price", *PRICE_COLS, "anchor_bp"):
         out[col] = np.nan
     out["anchor_kind"] = None
+    ok = [k for k, c in enumerate(ctxs) if not isinstance(c, Unpriceable)]
     if not ok:
         return out
     C = [ctxs[k] for k in ok]
-    settle = C[0]["settle"]
-    tenors = np.array([(c["workout"] - settle).days / 365.25 for c in C])
-    curve_rate = np.asarray(C[0]["curve"].rate(tenors), dtype=float)
+    settles = [c["settle"] for c in C]
+    tenors = np.array([(c["workout"] - c["settle"]).days / 365.25 for c in C])
+    curve_rate = np.array([float(c["curve"].rate(t)) for c, t in zip(C, tenors)])
     bucket = size_bucket(float(ticket_lakh))
-    q = pd.DataFrame({"isin": [isins[k] for k in ok], "date": [C[0]["as_of"]] * len(ok), "bucket": bucket, "tenor_years": tenors,
+    q = pd.DataFrame({"isin": [isins[k] for k in ok], "date": [c["as_of"] for c in C], "bucket": bucket, "tenor_years": tenors,
                       "workout_type": [c["workout_type"] for c in C], "ticket_lakh": float(ticket_lakh)})
     q = add_ratings(self.store, q)
     a = compute_anchors(self.store, self.peer, q)
     X = build_features(self.store, self.peer, q, a)
-    qa, _ = self.cqr.apply(self.gbm.predict_quantiles(X), cqr_groups(q, a), alphas=self._alphas())
+    M = self.gbm.matrix(X)
+    qa, _ = self.cqr.apply(self.gbm.predict_quantiles(M), cqr_groups(q, a), alphas=self._alphas())
     anchor = a["anchor_bp"].to_numpy(dtype=float)
-    spread = anchor + self.gbm.predict_point(X)
+    spread = anchor + self.gbm.predict_point(M)
     y = curve_rate + spread / 1e4
-    y05, y95 = curve_rate + (anchor + qa[:, 0]) / 1e4, curve_rate + (anchor + qa[:, 6]) / 1e4
-
-    rows, acc, simple = [], np.zeros(len(C)), np.zeros(len(C), dtype=bool)
-    for j, c in enumerate(C):
-        t = c["terms"]
-        wk = None if c["workout"] == t.maturity else c["workout"]
-        r = [((d - settle).days / 365.0, amt) for d, amt in cashflows(t, settle, wk)]
-        rows.append(r)
-        simple[j] = _simple_flag(t, r)
-        acc[j] = accrued(t, settle)
-    T, CF, _ = pack_cashflows(rows)
-    price = lambda yy: dirty_price_batch(T, CF, simple, np.ascontiguousarray(yy, dtype=float)) - acc  # noqa: E731
+    price_at, _ = row_pricer([c["terms"] for c in C], settles, [c["workout"] for c in C])
     finite = np.isfinite(anchor)
+    pq = np.column_stack([price_at(curve_rate + (anchor + qa[:, j]) / 1e4) for j in range(len(QUANTILES))[::-1]])  # price falls as yield rises
+    status = self.store.bonds["conv_status"].reindex(q["isin"].to_numpy()).to_numpy()
+    for st in set(status):
+        m = status == st
+        pq[m] = widen_price_quantiles(QUANTILES, pq[m], st)
     idx = np.asarray(ok)
     out.loc[idx[~finite], "status"] = "no_peer_data"
     out.loc[idx, "spread_bp"] = np.where(finite, spread, np.nan)
     out.loc[idx, "yield"] = np.where(finite, y, np.nan)
-    out.loc[idx, "clean_price"] = np.where(finite, price(np.nan_to_num(y)), np.nan)
-    tol = self.store.bonds["conv_status"].reindex([isins[k] for k in ok]).map(CONVERSION_TOL).fillna(0.0).to_numpy(dtype=float)
-    out.loc[idx, "price_q05"] = np.where(finite, price(np.nan_to_num(y95)) - tol, np.nan)  # same widening as widen_price_quantiles
-    out.loc[idx, "price_q95"] = np.where(finite, price(np.nan_to_num(y05)) + tol, np.nan)
+    out.loc[idx, "clean_price"] = np.where(finite, price_at(np.where(finite, y, np.nan)), np.nan)
+    for j, col in enumerate(PRICE_COLS):
+        out.loc[idx, col] = np.where(finite, pq[:, j], np.nan)
     out.loc[idx, "anchor_bp"] = anchor
     out.loc[idx, "anchor_kind"] = a["anchor_kind"].to_numpy()
     return out

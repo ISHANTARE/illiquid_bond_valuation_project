@@ -8,6 +8,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 Handler = Callable[[argparse.Namespace], int]
+FAST_MAX_TRAIN_ROWS = 150_000  # --fast: the most recent rows only, so the one-command demo fits its 3-minute budget
 
 
 def _build(args: argparse.Namespace) -> int:
@@ -46,7 +47,7 @@ def _backtest(args: argparse.Namespace) -> int:
     store = MarketStore.load(Path(args.data))
     cfg = BacktestConfig(illiquid_min_days=args.illiquid_min_days)
     if args.fast:
-        cfg.fast, cfg.retrain_months, cfg.max_train_rows = True, 12, 300_000
+        cfg.fast, cfg.retrain_months, cfg.max_train_rows = True, 12, FAST_MAX_TRAIN_ROWS
     if args.test_start:
         cfg.test_start = date.fromisoformat(args.test_start)
     if args.test_end:
@@ -56,11 +57,19 @@ def _backtest(args: argparse.Namespace) -> int:
     results = run_backtest(store, cfg, peer=peer, keep=keep)
     out = Path(args.out)
     report = write_report(results, store, cfg, out)
-    train_serving(store, cfg, out / "artifacts", peer=peer, gbm=keep.get("gbm") if cfg.fast else None,
-                  aci_alpha=keep.get("aci_alpha") if cfg.aci else None)
+    engine = train_serving(store, cfg, out / "artifacts", peer=peer, gbm=keep.get("gbm") if cfg.fast else None,
+                           aci_alpha=keep.get("aci_alpha") if cfg.aci else None)
     h = json.loads((out / "headline.json").read_text(encoding="utf-8"))
     keys = ("test_prints", "cov50", "cov80", "cov90", "cov90_aci", "width90_median_bp", "mae_model_bp", "mae_last_spread_bp", "mae_last_price_yield_bp", "mae_model_price", "mae_last_price")
     print(json.dumps({k: h[k] for k in keys} | {"report": str(report), "seconds": round(time.time() - t0, 1)}, indent=2, default=str))
+    if args.value:  # value bonds with the freshly trained serving engine, in this process (same as `bondval value`)
+        from bondval.engine import to_jsonable
+
+        from datetime import timedelta
+
+        as_of = date.fromisoformat(args.as_of) if args.as_of else store.last_date + timedelta(days=1)
+        vals = [engine.value(i, as_of, args.ticket) for i in args.value]
+        print(json.dumps([to_jsonable(v) for v in vals], indent=2, default=str))
     return 0
 
 
@@ -86,7 +95,8 @@ def _serve(args: argparse.Namespace) -> int:
     from bondval.api.app import create_app
     from bondval.engine import Engine
 
-    app = create_app(Engine.load(Path(args.artifacts), Path(args.data)))
+    app = create_app(Engine.load(Path(args.artifacts), Path(args.data)), data_dir=Path(args.data), artifacts_dir=Path(args.artifacts),
+                     read_only=args.read_only)
     print(f"bondval UI: http://{args.host}:{args.port}/")
     uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
     return 0
@@ -117,11 +127,14 @@ def _parser() -> argparse.ArgumentParser:
     bt.add_argument("--data", required=True, help="processed store folder")
     bt.add_argument("--out", required=True, help="report / artifacts output folder")
     mode = bt.add_mutually_exclusive_group()
-    mode.add_argument("--fast", action="store_true", help="150 trees, retrain yearly, at most 300k training rows")
+    mode.add_argument("--fast", action="store_true", help="150 trees, retrain yearly, at most 150k (most recent) training rows")
     mode.add_argument("--full", action="store_true", help="400 trees, retrain quarterly, all rows (default)")
     bt.add_argument("--test-start", default=None)
     bt.add_argument("--test-end", default=None)
     bt.add_argument("--illiquid-min-days", type=int, default=7)
+    bt.add_argument("--value", nargs="+", metavar="ISIN", help="after training, value these bonds with the serving artifacts (JSON)")
+    bt.add_argument("--as-of", default=None, help="YYYY-MM-DD for --value (default: the day after the last trade)")
+    bt.add_argument("--ticket", type=float, default=5.0, help="ticket size in rupees lakh for --value")
     bt.set_defaults(func=_backtest)
 
     rp = sub.add_parser("report", help="regenerate report.md and plots from a saved backtest folder")
@@ -143,6 +156,7 @@ def _parser() -> argparse.ArgumentParser:
     sv.add_argument("--artifacts", required=True)
     sv.add_argument("--host", default="127.0.0.1")
     sv.add_argument("--port", type=int, default=8000)
+    sv.add_argument("--read-only", action="store_true", help="turn off the UI's background jobs (backtest, bench, rebuild, checks) and reload")
     sv.set_defaults(func=_serve)
     return p
 

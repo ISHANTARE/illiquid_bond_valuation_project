@@ -174,7 +174,6 @@ def build_features(store: MarketStore, peer: PeerIndex, queries: pd.DataFrame, a
     ords = _ords(dates)
     tb = tenor_buckets(q["tenor_years"].to_numpy(dtype=float))
     rb = q["rb"].to_numpy(dtype=object)
-    d30 = [pd.Timestamp(x).date() - pd.Timedelta(days=WINDOW_DAYS) for x in dates]
 
     coupon = (b["coupon"].to_numpy(dtype=float) * 100.0) if "coupon" in b else np.full(n, np.nan)
     coupon = np.where(np.isnan(coupon), b["coupon_pct"].to_numpy(dtype=float), coupon)
@@ -224,7 +223,7 @@ def build_features(store: MarketStore, peer: PeerIndex, queries: pd.DataFrame, a
             "bond_trades_30d": _window_counts(store, q["isin"].to_numpy(), ords, by_issuer=False),
             "issuer_trades_30d": _window_counts(store, q["isin"].str.slice(3, 7).to_numpy(), ords, by_issuer=True),
             "peer_dispersion": peer.dispersions(rb, tb, dates),
-            "peer_delta_30d": peer.deltas(rb, tb, d30, dates),
+            "peer_delta_30d": peer.deltas_ords(rb, tb, ords - WINDOW_DAYS, ords),
             "days_since_issue": days_issue.astype(float),
         }
     )

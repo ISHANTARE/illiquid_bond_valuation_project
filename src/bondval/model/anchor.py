@@ -69,8 +69,7 @@ def daily_spreads(prints: pd.DataFrame) -> pd.DataFrame:
 def compute_anchor(view: MarketView, peer: PeerIndex, isin: str, bucket: str, tenor_years: float, rb: str) -> Anchor:
     d = view.d
     tb = tenor_bucket(tenor_years)
-    p = view.prints
-    own_all = p[p["isin"] == isin]
+    own_all = view.prints_of(isin)
     own = own_all[own_all["date"] >= d - timedelta(days=LOOKBACK_DAYS)]
     if len(own):
         t0 = own["date"].iloc[-1]
@@ -85,8 +84,8 @@ def compute_anchor(view: MarketView, peer: PeerIndex, isin: str, bucket: str, te
         return Anchor("own", s + move, age, [(isin, t0, src)], move, src == bucket)
 
     key = isin[3:7]
-    recent = p[p["date"] >= d - timedelta(days=ISSUER_LOOKBACK_DAYS)]
-    sib = recent[(recent["isin"].str.slice(3, 7) == key) & (recent["isin"] != isin)]
+    fam = view.issuer_prints(key)
+    sib = fam[(fam["date"] >= d - timedelta(days=ISSUER_LOOKBACK_DAYS)) & (fam["isin"] != isin)]
     if len(sib):
         last = daily_spreads(sib).groupby("isin", sort=True).tail(1)
         num = den = raw = 0.0

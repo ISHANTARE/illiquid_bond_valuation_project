@@ -66,3 +66,26 @@ def test_save_load_roundtrip(fitted, real_slice, tmp_path):
     b = GbmBundle.load(tmp_path / "gbm")
     np.testing.assert_array_equal(b.predict_point(X), fitted.predict_point(X))
     np.testing.assert_array_equal(b.predict_quantiles(X), fitted.predict_quantiles(X))
+
+
+def test_parallel_training_is_bit_identical_to_sequential(monkeypatch):
+    rng = np.random.default_rng(0)
+    X = pd.DataFrame(rng.normal(size=(5000, 6)), columns=[f"f{i}" for i in range(6)])
+    y = X["f0"] * 3 + rng.normal(size=5000) * 5
+    monkeypatch.setattr("os.cpu_count", lambda: 4)  # one worker: sequential
+    seq = GbmBundle()
+    seq.fit(X, y, fast=True)
+    monkeypatch.setattr("os.cpu_count", lambda: 32)  # eight workers
+    par = GbmBundle()
+    par.fit(X, y, fast=True)
+    assert np.array_equal(seq.predict_point(X), par.predict_point(X))
+    assert np.array_equal(seq.predict_quantiles(X), par.predict_quantiles(X))
+
+
+def test_matrix_predictions_equal_dataframe_predictions(fitted, real_slice):
+    gbm, X = fitted, real_slice[0]
+    M = gbm.matrix(X)
+    cols = gbm.feature_names
+    assert np.array_equal(gbm.predict_point(M), gbm.point.predict(X[cols]))
+    assert np.array_equal(gbm.predict_quantiles(M), np.sort(np.column_stack([m.predict(X[cols]) for m in gbm.quantile]), axis=1))
+    assert np.array_equal(gbm.contributions(M), np.asarray(gbm.point.predict(X[cols], pred_contrib=True)))

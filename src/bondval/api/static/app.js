@@ -64,9 +64,9 @@ async function run(isin, ticket, asOf) {
   $("chart").hidden = false;
   $("chart-note").textContent = "Drawing the last 60 days…";
   $("fan").innerHTML = "";
-  const h = await getJSON(`/history/${isin}?days=60&ticket=${ticket}`);
+  const h = await getJSON(`/history/${isin}?days=60&ticket=${ticket}&end=${asOf}`);
   if (h.ok) drawFan(h.body, v.body);
-  $("chart-note").textContent = h.ok ? `Each day valued with only the data before it. Ticket ₹${fmt(ticket, 2)} lakh.` : "";
+  $("chart-note").textContent = h.ok ? `The 60 days up to ${longDate(asOf)}, each day valued with only the data before it. Ticket ₹${fmt(ticket, 2)} lakh.` : "";
 }
 
 function renderValuation(v, ref) {
@@ -202,8 +202,16 @@ async function init() {
   $("asof").value = params.get("as_of") || next;
   $("q").addEventListener("submit", (e) => {
     e.preventDefault();
+    if (location.hash && location.hash !== "#value") location.hash = "value";
     run($("isin").value.trim().toUpperCase(), $("ticket").value, $("asof").value);
   });
-  run($("isin").value.trim().toUpperCase(), $("ticket").value, $("asof").value);
+  // value the bond the first time the single-bond view is shown (views.js routes between views)
+  let shown = false;
+  window.bondvalShowValue = () => {
+    if (shown) return;
+    shown = true;
+    run($("isin").value.trim().toUpperCase(), $("ticket").value, $("asof").value);
+  };
+  if (!location.hash || location.hash === "#value") window.bondvalShowValue();
 }
 init();

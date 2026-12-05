@@ -2,9 +2,9 @@
 
 Each check recomputes a result through a different code path (raw text, SciPy, plain pandas)
 and compares it with what bondval produced. Needs the raw files under data/raw/ and a built
-data/processed store; writes docs/verification.md.
+data/processed store; writes docs/verification.md (or the file given with --out).
 
-    uv run python tools/verify.py
+    uv run python tools/verify.py [--out docs/verification.md]
 """
 
 from __future__ import annotations
@@ -96,10 +96,10 @@ def v_pricing_vs_nse(clean: pd.DataFrame, bonds: pd.DataFrame, n: int = 12000) -
     d = pd.DataFrame(rows, columns=["in_sample", "freq", "ok", "err"])
     ins, oos = d[d["in_sample"]], d[~d["in_sample"]]
     check("pricing: NSE price reproduced from NSE yield, trades used for inference (latest 20 per bond)", ins["ok"].mean() >= 0.9,
-          f"{len(ins):,} trades; within yield-rounding tolerance {ins['ok'].mean():.1%}; median |err| ₹{ins['err'].median():.4f}")
+          f"{len(ins):,} trades; within yield-rounding tolerance {ins['ok'].mean():.1%}; median abs. error ₹{ins['err'].median():.4f}")
     by_f = ", ".join(f"freq {f}: {g['ok'].mean():.0%} (n={len(g):,})" for f, g in oos.groupby("freq"))
     info("pricing: same check on OLDER trades not used for inference (out of sample)",
-         f"{len(oos):,} trades; within tolerance {oos['ok'].mean():.1%}; median |err| ₹{oos['err'].median():.4f}; by coupon frequency: {by_f}. "
+         f"{len(oos):,} trades; within tolerance {oos['ok'].mean():.1%}; median abs. error ₹{oos['err'].median():.4f}; by coupon frequency: {by_f}. "
          "Where conventions don't fit, prints keep NSE's own yield (yield_source=nse).")
 
 
@@ -127,7 +127,7 @@ def v_solver(n: int = 3000) -> None:
     yk = yield_batch(T, CF, np.array(ts), np.array(ps))
     worst_k = float(np.max(np.abs(yk - np.array(ys))))
     check("solver: Newton (scalar) and Numba batch vs SciPy brentq", worst_s < 1e-9 and worst_k < 1e-9,
-          f"{n:,} random bonds (all frequencies, day counts, bases); max |Δy| scalar {worst_s:.1e}, Numba {worst_k:.1e}")
+          f"{n:,} random bonds (all frequencies, day counts, bases); max abs. Δy scalar {worst_s:.1e}, Numba {worst_k:.1e}")
 
 
 def v_fbil(store: MarketStore) -> None:
@@ -185,7 +185,7 @@ def v_prints(clean: pd.DataFrame, store: MarketStore, n: int = 300) -> None:
         rate = float(PchipInterpolator(c["tenor_years"], c["par_yield"], extrapolate=False)(np.clip(r.tenor_years, c["tenor_years"].min(), c["tenor_years"].max())))
         worst_s = max(worst_s, abs((y - rate) * 1e4 - r.spread_bp))
     check("prints: value-weighted price, implied yield and spread recomputed from clean trades (SciPy)", worst_px < 1e-9 and worst_y < 1e-8 and worst_s < 1e-4,
-          f"{n} random prints; max |Δprice| {worst_px:.1e}, |Δyield| {worst_y:.1e}, |Δspread| {worst_s:.1e} bp; no SciPy bracket: {unbracketed}")
+          f"{n} random prints; max abs. Δprice {worst_px:.1e}, abs. Δyield {worst_y:.1e}, abs. Δspread {worst_s:.1e} bp; no SciPy bracket: {unbracketed}")
 
 
 def v_ratings(store: MarketStore, n: int = 400) -> None:
@@ -241,7 +241,12 @@ def v_leakage_real() -> None:
           f"{len(isins)} bonds on the real sample store as of {D}: {same} identical; poison visible after d: {later}")
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    import argparse
+
+    ap = argparse.ArgumentParser(description="independent re-derivation of data and calculations on the real data")
+    ap.add_argument("--out", default="docs/verification.md", help="markdown file to write")
+    args = ap.parse_args(argv)
     sys.stdout.reconfigure(encoding="utf-8")
     t0 = time.time()
     store = MarketStore.load(PROC)
@@ -261,7 +266,10 @@ def main() -> int:
              "| check | result | detail |", "|---|---|---|"]
     lines += [f"| {n} | {st} | {d} |" for n, st, d in results]
     lines += ["", f"Run time {time.time() - t0:.0f} s, {date.today()}."]
-    Path("docs/verification.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    out = Path(args.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    print("\n".join(lines))
     return 0 if all(st != "FAIL" for _, st, _ in results) else 1
 
 

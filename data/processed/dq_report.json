@@ -1,0 +1,153 @@
+{
+  "nse": {
+    "files": 310,
+    "raw_rows": 5342737,
+    "rejected_rows": 0,
+    "deduped_trades": 4511643,
+    "isins": 13307,
+    "first_trade": "2020-12-31 17:15:00",
+    "last_trade": "2026-12-04 12:30:00"
+  },
+  "clean": {
+    "input": 4511643,
+    "remapped_isin": 440,
+    "not_settled": 35198,
+    "deal_type": 7610,
+    "price_nonpositive": 117,
+    "yield_out_of_range": 3908,
+    "scope_convertible": 112,
+    "scope_mld": 13528,
+    "output": 4451170
+  },
+  "conventions": {
+    "isins": 12906,
+    "status": {
+      "ok": 5817,
+      "unreconciled": 2985,
+      "approx": 2944,
+      "rough": 923,
+      "no_terms": 237
+    },
+    "trade_weighted": {
+      "approx": 0.3115,
+      "no_terms": 0.0004,
+      "ok": 0.506,
+      "rough": 0.1096,
+      "unreconciled": 0.0724
+    },
+    "yield_basis": {
+      "auto": 8885,
+      "compound": 564,
+      "simple": 235
+    }
+  },
+  "prints": {
+    "trades_in": 4451170,
+    "no_terms": 1845,
+    "unreconciled": 322412,
+    "no_workout": 864,
+    "minor_workout": 3173,
+    "tenor<=0": 310,
+    "no_implied_yield": 766,
+    "convention_mismatch": 88099,
+    "no_curve": 0,
+    "prints_out": 337207,
+    "isins": 9683,
+    "by_bucket": {
+      "inst": 139619,
+      "retail": 120060,
+      "mid": 77528
+    }
+  },
+  "curves": {
+    "dates": 1454,
+    "first": "2020-12-01",
+    "last": "2026-12-04"
+  },
+  "ratings": {
+    "events": 14747,
+    "isins_with_events": 2845,
+    "source_mix_by_year": {
+      "2020": {
+        "pit_bond": 0.0,
+        "pit_issuer": 0.0,
+        "snapshot_bond": 0.0,
+        "snapshot_issuer": 0.0,
+        "unknown": 1.0
+      },
+      "2021": {
+        "pit_bond": 0.0113,
+        "pit_issuer": 0.0093,
+        "snapshot_bond": 0.3825,
+        "snapshot_issuer": 0.4927,
+        "unknown": 0.1042
+      },
+      "2022": {
+        "pit_bond": 0.0107,
+        "pit_issuer": 0.0169,
+        "snapshot_bond": 0.4113,
+        "snapshot_issuer": 0.4528,
+        "unknown": 0.1083
+      },
+      "2023": {
+        "pit_bond": 0.0673,
+        "pit_issuer": 0.0249,
+        "snapshot_bond": 0.4306,
+        "snapshot_issuer": 0.3833,
+        "unknown": 0.0939
+      },
+      "2024": {
+        "pit_bond": 0.1217,
+        "pit_issuer": 0.0977,
+        "snapshot_bond": 0.4351,
+        "snapshot_issuer": 0.3159,
+        "unknown": 0.0296
+      },
+      "2025": {
+        "pit_bond": 0.1099,
+        "pit_issuer": 0.0741,
+        "snapshot_bond": 0.5854,
+        "snapshot_issuer": 0.2126,
+        "unknown": 0.018
+      },
+      "2026": {
+        "pit_bond": 0.0958,
+        "pit_issuer": 0.0945,
+        "snapshot_bond": 0.761,
+        "snapshot_issuer": 0.0392,
+        "unknown": 0.0095
+      }
+    },
+    "snapshot_vs_pit": {
+      "2020": {
+        "prints_with_both": 0,
+        "snapshot_differs_share": null
+      },
+      "2021": {
+        "prints_with_both": 243,
+        "snapshot_differs_share": 0.428
+      },
+      "2022": {
+        "prints_with_both": 197,
+        "snapshot_differs_share": 0.4365
+      },
+      "2023": {
+        "prints_with_both": 1521,
+        "snapshot_differs_share": 0.3156
+      },
+      "2024": {
+        "prints_with_both": 4696,
+        "snapshot_differs_share": 0.2319
+      },
+      "2025": {
+        "prints_with_both": 9429,
+        "snapshot_differs_share": 0.2695
+      },
+      "2026": {
+        "prints_with_both": 21747,
+        "snapshot_differs_share": 0.2059
+      }
+    }
+  },
+  "build_seconds": 152.1
+}

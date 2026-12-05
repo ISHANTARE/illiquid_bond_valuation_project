@@ -1,11 +1,12 @@
-# Raw market data: never committed (licensing, size). Rebuild with `bondval build`.
+# Raw market data: never committed (licensing, size). The processed store data/processed/ (18 MB) IS committed,
+# so the UI and backtest work on all five years out of the box; rebuild it from raw files with `bondval build`.
 data/raw/
-data/processed/
 *.pdf
 
 # Generated outputs
 reports/full/
 reports/fast/
+reports/ui/
 
 # Python / tooling
 .venv/

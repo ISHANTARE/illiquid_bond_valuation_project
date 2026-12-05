@@ -88,6 +88,31 @@ def test_cli_backtest_writes_report_and_serving_artifacts(tiny_store, tmp_path):
     assert isinstance(e.value("INE001A07011", date(2025, 6, 11), 5.0), Valuation)
 
 
+def test_cli_backtest_value_matches_separate_value_command(tiny_store, tmp_path, capsys):
+    """`make run` values the demo bonds inside the backtest process; output must equal `bondval value`."""
+    import json
+
+    from bondval.cli import main
+
+    tiny_store.save(tmp_path / "data")
+    args = ["backtest", "--data", str(tmp_path / "data"), "--out", str(tmp_path / "out"), "--fast",
+            "--test-start", "2025-05-01", "--test-end", "2025-06-30", "--illiquid-min-days", "3"]
+    assert main(args + ["--value", "INE001A07011", "INE999Z07999", "--as-of", "2025-06-11", "--ticket", "5"]) == 0
+    printed = capsys.readouterr().out
+    dec, docs, i = json.JSONDecoder(), [], 0
+    while i < len(printed):  # the headline object, then the list of valuations
+        if printed[i].isspace():
+            i += 1
+            continue
+        obj, i = dec.raw_decode(printed, i)
+        docs.append(obj)
+    inline = docs[-1]
+    assert main(["value", "INE001A07011", "INE999Z07999", "--as-of", "2025-06-11", "--ticket", "5",
+                 "--data", str(tmp_path / "data"), "--artifacts", str(tmp_path / "out" / "artifacts")]) == 0
+    separate = json.loads(capsys.readouterr().out)
+    assert inline == separate and inline[1] == {"unpriceable": "unknown_isin"}
+
+
 def test_leakage_audit_handles_missing_grades(results, tiny_store):
     from bondval.eval.report import _leakage_audit
 
@@ -157,3 +182,39 @@ def test_headline_splits_price_coverage_by_yield_source(results):
 
     h = headline(results.reset_index(drop=True))
     assert h["share_convention_mismatch"] == 0.0 and h["cov90_price_where_conventions_fit"] == h["cov90_price"]
+
+
+def test_vectorised_staleness_buckets_match_scalar():
+    from bondval.model.conformal import staleness_bucket, staleness_buckets
+    ages = [None, np.nan, -3, 0, 1, 6, 7, 8, 29, 30, 31, 89, 90, 91, 400, 10**6]
+    assert list(staleness_buckets(pd.array(ages, dtype="Float64"))) == [staleness_bucket(None if a is None or a != a else int(a)) for a in ages]
+
+
+def test_fold_prices_match_scalar_pricing(results, tiny_store):
+    """Batch (Numba) pricing in the backtest equals scalar clean_price on every row."""
+    from bondval.core.pricing import clean_price, yield_from_clean
+    from bondval.data.conventions import widen_price_quantiles
+    from bondval.eval.backtest import _terms_table
+
+    terms = _terms_table(tiny_store)
+    p = tiny_store.prints.set_index(["isin", "date", "bucket"])
+    checked = 0
+    for r in results.itertuples(index=False):
+        t = terms.get(r.isin)
+        if t is None:
+            continue
+        pr = p.loc[(r.isin, r.date, r.bucket)]
+        wk = None if pr["workout"] == t.maturity else pr["workout"]
+        assert r.pred_price == pytest.approx(clean_price(t, pr["settle"], r.pred_yield, wk), abs=1e-9)
+        assert r.base_last_spread_price == pytest.approx(clean_price(t, pr["settle"], r.curve_asof + r.base_last_spread_bp / 1e4, wk), abs=1e-9, nan_ok=True)
+        if np.isfinite(r.base_last_price):
+            assert r.base_last_price_yield == pytest.approx(yield_from_clean(t, pr["settle"], float(r.base_last_price), wk), abs=1e-9)
+        row = results.loc[(results["isin"] == r.isin) & (results["date"] == r.date) & (results["bucket"] == r.bucket)].iloc[0]
+        qs = [row[f"q_spread_{a:.2f}"] for a in QUANTILES]
+        want = widen_price_quantiles(QUANTILES, [clean_price(t, pr["settle"], r.curve_asof + s / 1e4, wk) for s in qs[::-1]], r.price_status)
+        got = [row[f"q_price_{a:.2f}"] for a in QUANTILES]
+        assert np.allclose(got, want, atol=1e-9)
+        checked += 1
+        if checked >= 60:
+            break
+    assert checked > 10

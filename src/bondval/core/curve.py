@@ -46,13 +46,19 @@ class CurveBook:
         self.df = df.sort_values(["date", "tenor_years"]).reset_index(drop=True)
         self.dates: list[date] = sorted(set(self.df["date"]))
         self._ords = np.array([d.toordinal() for d in self.dates], dtype=np.int64)
+        self._row_ords = np.array([d.toordinal() for d in self.df["date"]], dtype=np.int64)  # sorted: slice by binary search
+        self._tenors = self.df["tenor_years"].to_numpy(dtype=float)
+        self._yields = self.df["par_yield"].to_numpy(dtype=float)
         self._cache: dict[date, ParCurve] = {}
 
     def curve(self, d: date) -> ParCurve:
         c = self._cache.get(d)
         if c is None:
-            g = self.df[self.df["date"] == d]
-            c = ParCurve(d, g["tenor_years"].to_numpy(), g["par_yield"].to_numpy())
+            o = d.toordinal()
+            lo, hi = np.searchsorted(self._row_ords, o, side="left"), np.searchsorted(self._row_ords, o, side="right")
+            if lo == hi:
+                raise KeyError(f"no FBIL curve published on {d}")
+            c = ParCurve(d, self._tenors[lo:hi], self._yields[lo:hi])
             self._cache[d] = c
         return c
 

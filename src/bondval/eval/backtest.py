@@ -19,7 +19,7 @@ import pandas as pd
 from bondval.core.daycount import to_ords
 
 from bondval.core.daycount import add_months
-from bondval.core.pricing import clean_price, yield_from_clean
+from bondval.core.kernels import row_pricer
 from bondval.core.schedule import BondTerms
 from bondval.data.conventions import USABLE, widen_price_quantiles
 from bondval.data.store import MarketStore
@@ -67,15 +67,6 @@ def _terms_table(store: MarketStore) -> dict[str, BondTerms]:
                           str(r.coupon_daycount), bool(r.perpetual), str(r.yield_basis))
         for r in b.itertuples(index=False)
     }
-
-
-def _price(terms: BondTerms | None, settle: date, y: float, workout: date | None) -> float:
-    if terms is None or not np.isfinite(y):
-        return float("nan")
-    try:
-        return clean_price(terms, settle, float(y), workout)
-    except (ValueError, ZeroDivisionError, OverflowError):
-        return float("nan")
 
 
 def prepare(store: MarketStore, peer: PeerIndex) -> tuple[pd.DataFrame, pd.DataFrame, np.ndarray, pd.DataFrame, pd.DataFrame]:
@@ -196,26 +187,19 @@ def _fold_frame(store, test, q, a, info, groups, anchor_t, point, qa, flags, cov
         df[f"covered_{int(round(lvl * 100))}"] = (spread_q[:, lo] <= actual) & (actual <= spread_q[:, hi])
     df["covered_90_aci"] = cov_aci
 
-    # prices: model, quantiles (mirrored), and baselines in both price and yield terms
+    # prices: model, quantiles (mirrored), and baselines in both price and yield terms; cash flows are
+    # packed once per row and every yield vector is priced with the Numba kernels used for serving
     settle, workout, isins = p["settle"].to_numpy(), p["workout"].to_numpy(), df["isin"].to_numpy()
-    pred_price, base_ls_price, base_peer_price, base_lp_yield = (np.full(len(df), np.nan) for _ in range(4))
-    qp = np.full((len(df), len(QUANTILES)), np.nan)
-    for i in range(len(df)):
-        t = terms.get(isins[i])
-        if t is None:
-            continue
-        wk = None if workout[i] == t.maturity else workout[i]
-        pred_price[i] = _price(t, settle[i], df["pred_yield"].iat[i], wk)
-        base_ls_price[i] = _price(t, settle[i], curve[i] + df["base_last_spread_bp"].iat[i] / 1e4, wk)
-        base_peer_price[i] = _price(t, settle[i], curve[i] + df["base_peer_bp"].iat[i] / 1e4, wk)
-        lp = df["base_last_price"].iat[i]
-        if np.isfinite(lp):
-            try:
-                base_lp_yield[i] = yield_from_clean(t, settle[i], float(lp), wk)
-            except (ValueError, ZeroDivisionError, OverflowError):
-                pass
-        ys = curve[i] + spread_q[i] / 1e4
-        qp[i] = widen_price_quantiles(QUANTILES, [_price(t, settle[i], yy, wk) for yy in ys[::-1]], df["price_status"].iat[i])
+    price_at, solve = row_pricer([terms.get(i) for i in isins], settle, workout)
+    pred_price = price_at(df["pred_yield"].to_numpy(dtype=float))
+    base_ls_price = price_at(curve + df["base_last_spread_bp"].to_numpy(dtype=float) / 1e4)
+    base_peer_price = price_at(curve + df["base_peer_bp"].to_numpy(dtype=float) / 1e4)
+    base_lp_yield = solve(df["base_last_price"].to_numpy(dtype=float))
+    qp = np.column_stack([price_at(curve + spread_q[:, j] / 1e4) for j in range(len(QUANTILES))[::-1]])
+    status = df["price_status"].to_numpy()
+    for st in set(status):
+        m = status == st
+        qp[m] = widen_price_quantiles(QUANTILES, qp[m], st)  # (rows, quantiles): tolerance added per quantile column
     df["pred_price"] = pred_price
     df["base_last_spread_price"] = base_ls_price
     df["base_peer_price"] = base_peer_price

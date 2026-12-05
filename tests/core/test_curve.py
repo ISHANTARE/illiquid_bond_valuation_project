@@ -62,3 +62,17 @@ def test_load_fbil_real_file(tmp_path):
         assert g["par_yield"].between(0.03, 0.12).all()
     nov = df[df["date"] == date(2026, 11, 27)].set_index("tenor_years")["par_yield"]
     assert nov.loc[0.25] == pytest.approx(0.0608)  # annualised column, not semi-annual (5.99)
+
+
+def test_curve_for_each_date_uses_exactly_that_dates_rows():
+    """Lookup by binary search over the sorted table must return the same knots as filtering by date."""
+    rng = np.random.default_rng(3)
+    days = [date(2026, 1, 1 + k) for k in range(0, 20, 2)]
+    rows = [(d, t, 0.06 + rng.uniform(0, 0.02)) for d in days for t in rng.permutation(TENORS)]
+    book = CurveBook(pd.DataFrame(rows, columns=["date", "tenor_years", "par_yield"]).sample(frac=1, random_state=1))
+    for d in days:
+        g = book.df[book.df["date"] == d].sort_values("tenor_years")
+        c = book.curve(d)
+        assert np.array_equal(c.tenors, g["tenor_years"].to_numpy()) and np.array_equal(c.yields, g["par_yield"].to_numpy())
+    with pytest.raises(KeyError):
+        book.curve(date(2026, 1, 2))  # no curve published that day

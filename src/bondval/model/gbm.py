@@ -8,6 +8,8 @@ Quantile crossing is removed by sorting each row (monotone rearrangement).
 from __future__ import annotations
 
 import json
+import os
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import lightgbm as lgb
@@ -29,22 +31,47 @@ class GbmBundle:
         self.feature_names: list[str] = []
 
     def fit(self, X: pd.DataFrame, y_resid: np.ndarray, fast: bool = False) -> None:
+        """Train the point and quantile models. They are independent, so on machines with spare cores
+        several train at once; each keeps ``num_threads`` and its own Dataset, so the models are
+        bit-identical to training them one after another."""
         rounds = N_ESTIMATORS_FAST if fast else N_ESTIMATORS
         self.feature_names = list(X.columns)
-        ds = lgb.Dataset(X, label=np.asarray(y_resid, dtype=float), free_raw_data=False)
-        self.point = lgb.train({**BASE_PARAMS, "objective": "l1"}, ds, num_boost_round=rounds)
-        self.quantile = [lgb.train({**BASE_PARAMS, "objective": "quantile", "alpha": a}, ds, num_boost_round=rounds) for a in QUANTILES]
+        label = np.asarray(y_resid, dtype=float)
+        objectives = [{"objective": "l1"}] + [{"objective": "quantile", "alpha": a} for a in QUANTILES]
 
-    def predict_point(self, X: pd.DataFrame) -> np.ndarray:
-        return self.point.predict(X[self.feature_names])
+        def one(obj: dict) -> lgb.Booster:
+            return lgb.train({**BASE_PARAMS, **obj}, lgb.Dataset(X, label=label, free_raw_data=False), num_boost_round=rounds)
 
-    def predict_quantiles(self, X: pd.DataFrame) -> np.ndarray:
-        Q = np.column_stack([m.predict(X[self.feature_names]) for m in self.quantile])
+        workers = max(1, min(len(objectives), (os.cpu_count() or 1) // BASE_PARAMS["num_threads"]))
+        if workers == 1:
+            models = [one(o) for o in objectives]
+        else:
+            with ThreadPoolExecutor(max_workers=workers) as ex:  # LightGBM releases the GIL while training
+                models = list(ex.map(one, objectives))
+        self.point, self.quantile = models[0], models[1:]
+
+    def matrix(self, X: pd.DataFrame | np.ndarray) -> np.ndarray:
+        """Features as the numeric matrix LightGBM predicts from (categoricals -> training codes).
+
+        Converting once and passing the matrix to every model is what LightGBM does internally for
+        each DataFrame call; doing it once per request instead of nine times is the saving."""
+        if isinstance(X, np.ndarray):
+            return X
+        from lightgbm.basic import _data_from_pandas  # the conversion LightGBM itself applies (pinned 4.7)
+
+        return _data_from_pandas(X[self.feature_names], "auto", "auto", self.point.pandas_categorical)[0]
+
+    def predict_point(self, X: pd.DataFrame | np.ndarray) -> np.ndarray:
+        return self.point.predict(self.matrix(X))
+
+    def predict_quantiles(self, X: pd.DataFrame | np.ndarray) -> np.ndarray:
+        M = self.matrix(X)
+        Q = np.column_stack([m.predict(M) for m in self.quantile])
         return np.sort(Q, axis=1)
 
-    def contributions(self, X: pd.DataFrame) -> np.ndarray:
+    def contributions(self, X: pd.DataFrame | np.ndarray) -> np.ndarray:
         """Per-feature SHAP-style contributions of the point model (last column = bias)."""
-        return np.asarray(self.point.predict(X[self.feature_names], pred_contrib=True))
+        return np.asarray(self.point.predict(self.matrix(X), pred_contrib=True))
 
     def save(self, path: Path) -> None:
         p = Path(path)

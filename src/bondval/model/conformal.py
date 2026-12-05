@@ -37,6 +37,13 @@ def staleness_bucket(age: int | None) -> str:
     return STALENESS_LABELS[min(max(i, 0), len(STALENESS_LABELS) - 1)]
 
 
+def staleness_buckets(ages) -> np.ndarray:
+    """Vectorised ``staleness_bucket`` (NaN/NA -> "none")."""
+    a = pd.array(ages, dtype="Float64").to_numpy(dtype=float, na_value=np.nan)
+    i = np.clip(np.searchsorted(STALENESS_EDGES, np.nan_to_num(a, nan=0.0), side="right") - 1, 0, len(STALENESS_LABELS) - 1)
+    return np.where(np.isnan(a), "none", np.asarray(STALENESS_LABELS, dtype=object)[i]).astype(object)
+
+
 def _qhat(sorted_scores: np.ndarray, alpha: float) -> float:
     n = len(sorted_scores)
     k = min(n, max(1, ceil((n + 1) * (1.0 - alpha))))

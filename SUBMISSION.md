@@ -20,18 +20,18 @@ Trade-offs: explainable anchor plus residual over a black box; spread as the tar
 
 ## 3. User Interface Design
 
-`bondval serve`: the price bracketed by its 90% range, a fan chart of daily valuations over real trades coloured by ticket size (retail visibly pays up), the anchor → correction → range → price steps, top drivers and plain-language flags.
+`bondval serve`, six views. One bond: price within its 90% range, a fan chart of the prior 60 days' valuations over real trades coloured by ticket size, the anchor → correction → range → price steps, drivers and plain-language flags. Also many bonds (CSV), backtest reports and new runs, benchmarks, data quality and rebuild, independent checks.
 
 ## 4. System Architecture & Technical Approach
 
 - **Data:** tolerant CBRICS reader; dedupe by maximum per-file multiplicity; coupon conventions inferred per ISIN by reproducing NSE's (price, yield) pairs, tiered by fit (exact, ₹0.10, ₹0.50). A print's yield is the one implied by its exact price when that matches NSE's (often rounded) yield, else NSE's.
 - **No market look-ahead:** models read only `MarketStore.as_of(d)`. Caveats: static terms are inferred from each bond's latest trades, 7% of trades (unreconciled conventions) are excluded, and NSDL rating snapshots back-fill dated ratings (audited per year).
 - **Model:** causal EWMA peer index; deterministic LightGBM (L1 point + seven quantiles); Mondrian CQR by rating × staleness (fallback staleness → rating → global, 3-month window) plus Adaptive Conformal Inference, whose final state is served.
-- **Runtime:** Numba yield solving in the build, FastAPI, uv lockfile, Docker.
+- **Runtime:** Numba pricing kernels, FastAPI, uv lockfile, Docker.
 
 ## 5. Invariants, Concurrency & Edge Conditions
 
-Tested (240+ tests): price(yield(p)) = p; price decreasing in yield; par on coupon dates; accrued bounds; NSE conventions on real trades; monotone quantiles with the median inside every interval and ₹ quantiles mirroring yield quantiles, widened by the fit tier; determinism; **no look-ahead** (poisoning data dated ≥ *d* leaves valuations as of *d* bit-identical, also on real data). Hypothesis fuzzes ISINs, dates and NaN/∞ tickets: always a valuation or `Unpriceable`. Concurrency: the API serves a read-only engine with idempotent caches. `tools/verify.py` re-derives ingest, pricing, curves, prints and ratings independently (`docs/verification.md`).
+Tested (250+ tests): price(yield(p)) = p; price decreasing in yield; par on coupon dates; accrued bounds; NSE conventions on real trades; monotone quantiles containing the median; ₹ quantiles mirror yield quantiles plus the fit tolerance; determinism; **no look-ahead** (poisoning data dated ≥ *d* leaves valuations as of *d* bit-identical, also on real data). Hypothesis fuzzes ISINs, dates and NaN/∞ tickets: always a valuation or `Unpriceable`. Concurrency: read-only engine, idempotent caches, one background job at a time. `tools/verify.py` re-derives ingest, pricing, curves, prints and ratings independently (`docs/verification.md`).
 
 ## 6. Empirical Benchmarks & Performance Metrics
 
@@ -46,20 +46,19 @@ Walk-forward 2021-12 → 2026-12, quarterly retraining; 80,733 test prints (9,03
 | paired gain vs last spread | -2.18 bp [-2.35, -2.01]; all-rows MAE 33.01, median 12.70 |
 | MAE ₹/100 | model 0.794; last price 0.823 |
 
-The model beats last spread every year and in every staleness bucket. Speed (Windows laptop, 16 threads): Numba 5,563,697 yield solves/s; 3,546-bond universe in 2.92 s; single valuation p50 119.5 ms; `make run` 40 s; Docker build+run 113 s in CI.
+The model beats last spread every year and in every staleness bucket. Speed (16-thread laptop, full store): valuation p50 48.0 ms; 3,546 live bonds in 2.09 s; `make run` 42 s (Docker, 4 CPUs: 60 s).
 
 ## 7. Trade-Off Analysis & Scalability Limits
 
-- No DuckDB: pandas + Parquet suffices.
-- The peer-move constant τ was chosen on 2023–26, but anchor MAE moves ≤ 1.9 bp/year across τ ∈ [60, 240] (`docs/results/sensitivity.md`).
-- 20% of test prints don't fit our inferred conventions exactly; their ₹ range adds the fit tolerance (up to ₹0.50) and is flagged when served.
+- The peer-move constant τ was chosen on 2023–26; anchor MAE moves ≤ 1.9 bp/year across τ ∈ [60, 240].
+- 20% of test prints don't fit our conventions exactly; their ₹ range adds the fit tolerance (≤ ₹0.50), flagged.
 - Callables use the last quoted call date (no published call schedules).
-- **10× bottlenecks:** per-ISIN convention inference (make incremental), full re-aggregation per build (month-partitioned Parquet), per-request pandas lookups (precomputed per-bond state).
+- **10× bottlenecks:** per-request lookups are fixed (per-bond row index, one feature matrix per request). Remaining: convention inference (make incremental), full re-aggregation per build (month-partitioned Parquet), GBM training (subsample).
 
 ## 8. AI Assistance Audit Log
 
-Tool: Claude Code (Claude Opus). `docs/ai-log.md` logs ten real AI-introduced flaws, e.g.:
+Tool: Claude Code (Claude Opus). `docs/ai-log.md` logs eleven real AI-introduced flaws, e.g.:
 
-- **Wrong yield convention:** "≤ 1 year → simple yield" reconciled only 22.8% of trades; a convention grid search and a real three-flow trade showed NSE uses simple yield only in the final coupon period.
-- **Anchor worse than the baseline** (39.2 vs 31.9 bp): component isolation exposed peer-move noise.
-- **Overclaimed coverage:** a fresh-context AI critique found the served ₹ range covered 85.8%, not 90% (rounded NSE yields, unserved ACI); fixed with price-implied yields and served ACI state.
+- **Wrong yield convention:** "≤ 1 year → simple yield" reconciled only 22.8% of trades; a grid search showed NSE uses simple yield only in the final coupon period.
+- **Zero coupons that weren't:** NSE often reports coupon 0.0; trusting it refused a third of bonds until a UI test on a real NSE file exposed it.
+- **Overclaimed coverage:** a fresh-context AI critique found the served ₹ range covered 85.8%, not 90%; fixed with price-implied yields and served ACI state.

@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import numpy as np
@@ -29,10 +29,20 @@ def _ords(dates) -> np.ndarray:
     return to_ords(dates)
 
 
+_NO_ROWS = np.zeros(0, dtype=np.intp)
+
+
+def _as_dates(col) -> list:
+    """Column -> datetime.date objects (vectorised; already-converted columns pass through)."""
+    if len(col) and isinstance(col.iloc[0], date) and not isinstance(col.iloc[0], datetime):
+        return col
+    return pd.to_datetime(col).dt.date
+
+
 class MarketStore:
     def __init__(self, prints: pd.DataFrame, bonds: pd.DataFrame, ratings: RatingBook, curves: CurveBook, dq: dict) -> None:
         p = prints.copy()
-        p["date"] = [pd.Timestamp(x).date() for x in p["date"]]
+        p["date"] = _as_dates(p["date"])
         self.prints = p.sort_values(["date", "isin", "bucket"], kind="stable").reset_index(drop=True)
         self._ords = _ords(self.prints["date"])
         self.bonds = bonds if bonds.index.name == "isin" else bonds.set_index("isin", drop=False)
@@ -56,6 +66,23 @@ class MarketStore:
     def as_of(self, d: date) -> MarketView:
         return MarketView(self, d)
 
+    def _index(self, name: str, keys) -> dict:
+        """``keys`` is a function of the ISIN array, called only when the index is first built."""
+        idx = self.cache.get(name)
+        if idx is None:
+            k = keys(self.prints["isin"].to_numpy(dtype=object))
+            idx = pd.Series(np.arange(len(self.prints))).groupby(np.asarray(k, dtype=object), sort=False).indices
+            self.cache[name] = idx
+        return idx
+
+    def rows_of(self, isin: str) -> np.ndarray:
+        """Positions of this bond's prints in ``prints`` (ascending, so in date order). Built once per store."""
+        return self._index("rows_by_isin", lambda isins: isins).get(isin, _NO_ROWS)
+
+    def issuer_rows(self, key: str) -> np.ndarray:
+        """Positions of prints of every bond whose ISIN carries issuer code ``key`` (characters 3-6)."""
+        return self._index("rows_by_issuer", lambda isins: [i[3:7] for i in isins]).get(key, _NO_ROWS)
+
     def save(self, out_dir: Path) -> None:
         out = Path(out_dir)
         out.mkdir(parents=True, exist_ok=True)
@@ -71,10 +98,10 @@ class MarketStore:
         prints = pd.read_parquet(d / "prints.parquet")
         for c in ("date", "settle", "workout"):
             if c in prints.columns:
-                prints[c] = [pd.Timestamp(x).date() for x in prints[c]]
+                prints[c] = _as_dates(prints[c])
         bonds = pd.read_parquet(d / "bonds.parquet").set_index("isin", drop=False)
         events = pd.read_parquet(d / "rating_events.parquet")
-        events["rating_date"] = [pd.Timestamp(x).date() for x in events["rating_date"]]
+        events["rating_date"] = _as_dates(events["rating_date"])
         curves = pd.read_parquet(d / "curves.parquet")
         dq = json.loads((d / "dq_report.json").read_text(encoding="utf-8"))
         return cls(prints, bonds, RatingBook(events, bonds), CurveBook(curves), dq)
@@ -92,6 +119,22 @@ class MarketView:
     @property
     def prints(self) -> pd.DataFrame:
         return self.store.prints.iloc[: self._n]
+
+    def prints_of(self, isin: str) -> pd.DataFrame:
+        """This bond's prints dated before ``d`` (same rows as filtering ``prints`` by ISIN)."""
+        pos = self.store.rows_of(isin)
+        return self.store.prints.iloc[pos[pos < self._n]]
+
+    def last_print_of(self, isin: str) -> pd.Series | None:
+        """This bond's latest print dated before ``d`` (one row: no DataFrame of its history is built)."""
+        pos = self.store.rows_of(isin)
+        k = int(np.searchsorted(pos, self._n, side="left")) - 1
+        return self.store.prints.iloc[int(pos[k])] if k >= 0 else None
+
+    def issuer_prints(self, key: str) -> pd.DataFrame:
+        """Prints before ``d`` of every bond with issuer code ``key``."""
+        pos = self.store.issuer_rows(key)
+        return self.store.prints.iloc[pos[pos < self._n]]
 
     @property
     def curve(self) -> ParCurve:

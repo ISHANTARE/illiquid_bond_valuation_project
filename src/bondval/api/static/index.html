@@ -58,6 +58,50 @@
   td.n, th.n { text-align: right; }
   .flags { color: var(--slate); font-size: 13px; }
   .note { color: var(--slate); font-size: 13px; }
+  nav.views { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 4px 22px; margin-top: 2px; }
+  nav.views a { color: var(--slate); text-decoration: none; padding: 4px 0 6px; border-bottom: 2px solid transparent; font-size: 14.5px; }
+  nav.views a:hover { color: var(--ink); }
+  nav.views a[aria-current="page"] { color: var(--ink); border-bottom-color: var(--teal); font-weight: 600; }
+  .view h1 { margin-bottom: 4px; }
+  .lede { color: var(--slate); max-width: 72ch; margin: 0 0 20px; }
+  .panel { background: var(--paper); border: 1px solid var(--rule); border-radius: 6px; padding: 18px 20px; margin: 0 0 24px; }
+  .row { display: flex; flex-wrap: wrap; gap: 12px 16px; align-items: end; }
+  textarea { font: 14px/1.45 ui-monospace, "Cascadia Mono", Consolas, monospace; color: var(--ink); width: 100%; min-height: 92px; padding: 8px 10px; border: 1px solid var(--rule); border-radius: 4px; background: white; resize: vertical; }
+  select { font: 15px var(--sans); padding: 7px 8px; border: 1px solid var(--rule); border-radius: 4px; background: white; color: var(--ink); }
+  button.quiet { background: white; color: var(--teal); border: 1px solid var(--teal); }
+  button.quiet:hover { background: #E8F1F3; }
+  button:disabled { background: #B8C2CC; border-color: #B8C2CC; color: white; cursor: not-allowed; }
+  .summary { margin: 4px 0 12px; }
+  .scroll { max-height: 70vh; overflow: auto; border: 1px solid var(--rule); border-radius: 6px; background: var(--paper); }
+  .scroll table { margin: 0; }
+  .scroll th { position: sticky; top: 0; background: var(--paper); cursor: pointer; padding-left: 10px; }
+  .scroll td { padding-left: 10px; }
+  .scroll td.n, .scroll th.n, .md td.n { white-space: nowrap; }
+  th[aria-sort="ascending"]::after { content: " ▲"; font-size: 10px; }
+  th[aria-sort="descending"]::after { content: " ▼"; font-size: 10px; }
+  td a, .md a { color: var(--teal); }
+  .why-refused { color: var(--warn); }
+  .split { display: grid; grid-template-columns: minmax(240px, 320px) minmax(0, 1fr); gap: 28px; align-items: start; }
+  .runs { list-style: none; margin: 0; padding: 0; }
+  .runs li button { all: unset; display: block; width: 100%; box-sizing: border-box; cursor: pointer; padding: 10px 12px; border-left: 3px solid transparent; border-bottom: 1px solid var(--rule); }
+  .runs li button:hover { background: #F2F5F7; }
+  .runs li button[aria-pressed="true"] { border-left-color: var(--teal); background: white; }
+  .runs .t { font-weight: 600; display: block; }
+  .runs .s { color: var(--slate); font-size: 13px; }
+  .job { margin-top: 14px; }
+  .job pre { background: #F4F6F8; border: 1px solid var(--rule); border-radius: 4px; padding: 10px 12px; max-height: 220px; overflow: auto; font-size: 12.5px; white-space: pre-wrap; margin: 8px 0 0; }
+  .job .state-done { color: var(--teal); font-weight: 600; }
+  .job .state-failed { color: var(--warn); font-weight: 600; }
+  .md { max-width: 100%; overflow-x: auto; }
+  .md h1 { font-size: 24px; } .md h2 { margin-top: 28px; } .md h3 { font: 600 16px var(--serif); margin: 20px 0 8px; }
+  .md img { max-width: 100%; height: auto; background: white; border: 1px solid var(--rule); border-radius: 4px; margin: 6px 0 14px; }
+  .md table { font-size: 13.5px; } .md td, .md th { padding-right: 14px; vertical-align: top; } .md td:first-child { min-width: 24ch; }
+  .md code { font: 13px ui-monospace, Consolas, monospace; background: #EEF1F4; padding: 1px 4px; border-radius: 3px; }
+  .badge { display: inline-block; font-weight: 600; font-size: 12.5px; padding: 1px 8px; border-radius: 10px; }
+  .badge.pass { background: #DCEFE6; color: #1E5A3E; } .badge.fail { background: #F6DCDC; color: var(--warn); } .badge.measured { background: #E8E3F4; color: #4B3F7A; }
+  .kv { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 14px 28px; margin: 0; }
+  .kv dt { font-size: 13px; color: var(--slate); } .kv dd { margin: 0; font: 600 18px var(--serif); font-variant-numeric: tabular-nums; }
+  @media (max-width: 820px) { .split { grid-template-columns: 1fr; } }
   [hidden] { display: none !important; }
   @media (max-width: 820px) { .hero, .cols { grid-template-columns: 1fr; } .facts { grid-template-columns: repeat(2, auto); } }
 </style>
@@ -71,8 +115,17 @@
     <label>Value as of<input id="asof" name="asof" type="date" required></label>
     <button type="submit">Value bond</button>
   </form>
+  <nav class="views" aria-label="Views">
+    <a href="#value" data-view="value">Value a bond</a>
+    <a href="#batch" data-view="batch">Many bonds</a>
+    <a href="#backtest" data-view="backtest">Backtests</a>
+    <a href="#speed" data-view="speed">Speed</a>
+    <a href="#data" data-view="data">Data</a>
+    <a href="#checks" data-view="checks">Checks</a>
+  </nav>
 </header>
 <main>
+  <div class="view" id="view-value">
   <p id="status" role="status" aria-live="polite">Loading…</p>
 
   <section class="hero" id="hero" hidden>
@@ -119,7 +172,86 @@
       <table id="drivers"><thead><tr><th>Input</th><th class="n">Effect, bp</th></tr></thead><tbody></tbody></table>
     </section>
   </div>
+  </div>
+
+  <section class="view" id="view-batch" hidden>
+    <h1>Value many bonds at once</h1>
+    <p class="lede">Paste ISINs (separated by spaces, commas or new lines), or fill the list with every bond that traded recently. Each bond is valued exactly as on the single-bond view, in one vectorised pass.</p>
+    <form class="panel" id="batch-form" autocomplete="off">
+      <label>ISINs<textarea id="batch-isins" spellcheck="false" placeholder="INE115A07RE1 INE342T07635 INE002A07809"></textarea></label>
+      <div class="row" style="margin-top:12px">
+        <label>Value as of<input id="batch-asof" type="date" required></label>
+        <label>Ticket, ₹ lakh<input id="batch-ticket" type="number" min="0.01" step="any" value="5" required></label>
+        <button type="submit">Value all</button>
+        <span style="flex:1"></span>
+        <label>Traded in the last<select id="batch-days"><option value="7">7 days</option><option value="30" selected>30 days</option><option value="90">90 days</option><option value="365">year</option></select></label>
+        <button type="button" class="quiet" id="batch-fill">Fill the list</button>
+      </div>
+    </form>
+    <p class="summary" id="batch-summary" role="status" aria-live="polite"></p>
+    <div class="row" id="batch-tools" hidden style="margin-bottom:10px"><button type="button" class="quiet" id="batch-csv">Download CSV</button><label style="flex-direction:row;display:flex;gap:6px;align-items:center"><input type="checkbox" id="batch-refused"> Show refused bonds</label></div>
+    <div class="scroll" id="batch-wrap" hidden><table id="batch-table"><thead><tr>
+      <th data-k="isin">ISIN</th><th data-k="name">Issuer</th><th class="n" data-k="clean_price">Price</th><th class="n" data-k="price_q05">90% range</th>
+      <th class="n" data-k="yield">Yield</th><th class="n" data-k="spread_bp">Spread, bp</th><th data-k="anchor_kind">Starting point</th><th data-k="status">Status</th>
+    </tr></thead><tbody></tbody></table></div>
+  </section>
+
+  <section class="view" id="view-backtest" hidden>
+    <h1>Backtests</h1>
+    <p class="lede">Walk-forward backtests: each month of trades is valued with models trained only on earlier data, then compared with what actually traded. Pick a run to read its report, or start a new one.</p>
+    <div class="split">
+      <div>
+        <ul class="runs panel" style="padding:0" id="runs"></ul>
+        <form class="panel" id="bt-form">
+          <h2>Run a new backtest</h2>
+          <div class="row">
+            <label>Mode<select id="bt-mode"><option value="fast">Fast (yearly retraining)</option><option value="full">Full (quarterly, slow)</option></select></label>
+            <label>Test from<input id="bt-start" type="date"></label>
+            <label>Test to<input id="bt-end" type="date"></label>
+          </div>
+          <p class="note">Leave the dates empty to test on everything after the first year. A fast run over three months of the full data takes about a minute; a full run over five years takes 10 to 15 minutes.</p>
+          <button type="submit" id="bt-run">Run backtest</button>
+          <div class="job" id="bt-job" hidden></div>
+        </form>
+      </div>
+      <article class="panel md" id="report" aria-live="polite"></article>
+    </div>
+  </section>
+
+  <section class="view" id="view-speed" hidden>
+    <h1>Speed</h1>
+    <p class="lede">How fast the pricing kernels, batch valuation and the API are on this machine. The published numbers come from <code>bondval bench</code>; a quick run uses smaller samples and takes about a minute.</p>
+    <div class="panel"><button type="button" id="bench-run">Run a quick benchmark</button><div class="job" id="bench-job" hidden></div></div>
+    <article class="panel md" id="bench-out" hidden></article>
+    <article class="panel md" id="bench-doc"></article>
+  </section>
+
+  <section class="view" id="view-data" hidden>
+    <h1>Data</h1>
+    <p class="lede">What the valuations are built from: NSE trade reports, FBIL government curves, NSDL reference data and NSE rating disclosures, cleaned into one store.</p>
+    <div class="panel"><dl class="kv" id="data-kv"></dl></div>
+    <div class="cols">
+      <section><h2>Coupon schedules we could match</h2><table id="data-tiers"><thead><tr><th>Fit to NSE's own prices</th><th class="n">Bonds</th></tr></thead><tbody></tbody></table></section>
+      <section><h2>From raw trades to price points</h2><table id="data-flow"><thead><tr><th>Step</th><th class="n">Rows</th></tr></thead><tbody></tbody></table></section>
+    </div>
+    <div class="panel">
+      <h2>Rebuild from raw files</h2>
+      <p class="note" id="data-raw-note"></p>
+      <div class="row"><button type="button" id="data-build">Rebuild data/processed</button><button type="button" class="quiet" id="data-reload">Reload data and models</button></div>
+      <div class="job" id="data-job" hidden></div>
+    </div>
+  </section>
+
+  <section class="view" id="view-checks" hidden>
+    <h1>Independent checks</h1>
+    <p class="lede">Each check recomputes a result by a different route (raw text, SciPy, plain pandas) and compares it with what bondval produced, on the real data.</p>
+    <div class="panel"><button type="button" id="checks-run">Run the checks again</button> <span class="note" id="checks-note"></span><div class="job" id="checks-job" hidden></div></div>
+    <article class="panel md" id="checks-out" hidden></article>
+    <article class="panel md" id="checks-doc"></article>
+    <article class="panel md" id="sens-doc"></article>
+  </section>
 </main>
 <script src="/static/app.js"></script>
+<script src="/static/views.js"></script>
 </body>
 </html>

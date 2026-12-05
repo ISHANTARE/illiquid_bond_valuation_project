@@ -130,3 +130,43 @@ def implied_yields(terms_list, settles, workouts, clean_prices) -> np.ndarray:
             dirty[i] = px + accrued(t, s)
     T, CF, _ = pack_cashflows(rows)
     return yield_batch(T, CF, simple, dirty)
+
+
+def row_pricer(terms_list, settles, workouts):
+    """(price_at(yields), solve(clean_prices)) for per-row bonds: clean prices / implied yields, NaN where unpriceable."""
+    from bondval.core.pricing import accrued
+    from bondval.core.schedule import cashflows
+
+    n = len(terms_list)
+    rows, simple, acc, ok = [], np.zeros(n, dtype=np.bool_), np.zeros(n), np.zeros(n, dtype=bool)
+    for i, (t, s, w) in enumerate(zip(terms_list, settles, workouts)):
+        r: list = []
+        if t is not None:
+            try:
+                wk = None if w == t.maturity else w
+                r = [((d - s).days / 365.0, a) for d, a in cashflows(t, s, wk)]
+                acc[i] = accrued(t, s)
+                simple[i] = simple_flag(t.yield_basis, r)
+                ok[i] = bool(r)
+            except (ValueError, ZeroDivisionError, OverflowError):
+                r = []
+        rows.append(r)
+    T, CF, _ = pack_cashflows(rows)
+
+    def price_at(y):
+        y = np.asarray(y, dtype=float)
+        good = ok & np.isfinite(y)
+        out = np.full(n, np.nan)
+        if good.any():
+            out[good] = dirty_price_batch(T[good], CF[good], simple[good], np.ascontiguousarray(y[good])) - acc[good]
+        return out
+
+    def solve(clean):
+        clean = np.asarray(clean, dtype=float)
+        good = ok & np.isfinite(clean)
+        out = np.full(n, np.nan)
+        if good.any():
+            out[good] = yield_batch(T[good], CF[good], simple[good], np.ascontiguousarray(clean[good] + acc[good]))
+        return out
+
+    return price_at, solve

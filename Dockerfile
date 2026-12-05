@@ -1,4 +1,4 @@
-# bondval: runs the end-to-end pipeline on the committed sample (`make run`).
+# bondval: runs the end-to-end pipeline on the committed full store (`make run`).
 FROM python:3.12.8-slim-bookworm
 
 RUN apt-get update \
@@ -16,7 +16,9 @@ COPY pyproject.toml uv.lock .python-version README.md ./
 RUN uv sync --frozen --no-dev --no-install-project
 COPY src ./src
 COPY tools ./tools
+COPY data/processed ./data/processed
 COPY data/sample ./data/sample
+COPY docs ./docs
 COPY Makefile ./
 RUN uv sync --frozen --no-dev
 

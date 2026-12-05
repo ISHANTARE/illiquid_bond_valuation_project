@@ -25,19 +25,20 @@ docker build -t bondval .
 docker run --rm bondval
 ```
 
-`make run` uses the committed sample in `data/sample/` (NSE prints from Jul 2025 to Dec 2026, 173 k prints, 4,782 bonds). It does two things:
-- Runs a fast walk-forward backtest over Sep–Nov 2026 and writes `reports/fast/report.md` with plots, plus trained serving artifacts.
-- Values three demo bonds as of 4 Dec 2026 and prints JSON: LIC Housing 7.73% 2027, a Navi Finserv monthly-coupon retail NCD and Reliance 7.79% 2033.
+`make run` uses the committed processed store in `data/processed/`: all five years of NSE trades (Dec 2020 to Dec 2026), 337 k price points for 9,683 bonds, 18 MB. In one process it:
+- runs a fast walk-forward backtest over Sep–Dec 2026, trained on the most recent 150 k price points, and writes `reports/fast/report.md` with plots plus the serving artifacts;
+- values three demo bonds as of 4 Dec 2026 and prints JSON: LIC Housing 7.73% 2027, a Navi Finserv monthly-coupon retail NCD and Reliance 7.79% 2033.
 
-It takes about 40 s natively on a 16-thread laptop. CI builds the Docker image and runs it against the 3-minute budget.
-Without `make` (for example in Windows PowerShell), run the same two steps directly:
+It takes about 42 s natively on a 16-thread laptop and about 60 s in Docker limited to 4 CPUs; CI builds the image from scratch and runs it against the 3-minute budget. `make run DATA=data/sample` runs the same steps on the smaller committed sample (Jul 2025 to Dec 2026).
+
+Without `make` (for example in Windows PowerShell), the same run is one command, and the UI is a second:
 
 ```
-uv run bondval backtest --data data/sample --fast --test-start 2026-09-01 --out reports/fast
-uv run bondval value INE115A07RE1 INE342T07635 INE002A07809 --as-of 2026-12-04 --ticket 5 --data data/sample --artifacts reports/fast/artifacts
+uv run bondval backtest --data data/processed --fast --test-start 2026-09-01 --out reports/fast --value INE115A07RE1 INE342T07635 INE002A07809 --as-of 2026-12-04 --ticket 5
+uv run bondval serve --data data/processed --artifacts reports/fast/artifacts
 ```
 
-Then open the UI with `uv run bondval serve --data data/sample --artifacts reports/fast/artifacts` and go to http://127.0.0.1:8000.
+Then open http://127.0.0.1:8000.
 
 Setup for local runs: [uv](https://docs.astral.sh/uv/) 0.10.9, then `uv sync` (Python 3.12, all versions pinned with hashes in `uv.lock`).
 
@@ -47,10 +48,25 @@ Other targets:
 |---|---|
 | `make test` | 240+ tests: unit, invariants, property-based (Hypothesis), leakage poisoning, ingest edge cases |
 | `make verify` | independent re-derivation of data and calculations on the raw files → `docs/verification.md` |
-| `make serve` | FastAPI service + valuation UI at http://127.0.0.1:8000 (run `make run` first) |
+| `make serve` | FastAPI service + the six-view UI at http://127.0.0.1:8000 (run `make run` first) |
 | `make bench` | kernel throughput, batch valuation, single and API latency → `docs/benchmarks.md` |
 | `make build` | rebuild `data/processed` from raw files (raw data is not in git: see [data/SOURCES.md](data/SOURCES.md)) |
-| `make full` | the full 2021–2026 walk-forward backtest on all data (about 15 min on 16 threads) |
+| `make full` | the full 2021–2026 walk-forward backtest on all data (about 10 min on 16 threads) |
+
+## The UI
+
+`make serve` (after `make run`) opens a local web app with six views:
+
+| view | what it does |
+|---|---|
+| Value a bond | price, 90% range, yield and spread for one ISIN, ticket and date; a chart of the 60 days before that date (each day valued with only earlier data) over the real trades, coloured by ticket size; how the price was built, the trades behind it and plain-language warnings |
+| Many bonds | paste ISINs or fill the list with every bond traded in the last 7/30/90/365 days, value them all in one vectorised pass (the whole 9,684-bond universe in about 7 s), sort, and download a CSV |
+| Backtests | read the published, local and demo backtest reports (tables and plots), or run a new fast or full backtest for any test window as a background job and read its report when it finishes |
+| Speed | the published benchmarks, or a quick benchmark run on this machine |
+| Data | where the numbers come from: trade counts at every cleaning step, how many bonds' coupon schedules match NSE, curve coverage; rebuild the store from raw files (when `data/raw/` is present) and reload it without restarting |
+| Checks | the independent verification and the sensitivity study, or rerun the verification on the raw files |
+
+Jobs (backtest, benchmark, rebuild, checks) run one at a time as fixed `bondval` command lines with validated parameters; `bondval serve --read-only` turns them off. Their output goes to `reports/ui/`.
 
 ## Results (full walk-forward run, 2021-12 → 2026-12)
 
@@ -110,8 +126,7 @@ Code map: `src/bondval/`
 
 ```
 uv run bondval build --nse data/raw/nse --fbil data/raw/fbil --nsdl data/raw/nsdl --crd "data/raw/crd/CF-CRD-*.csv" --out data/processed
-uv run bondval backtest --data data/processed --fast --out reports/fast
-uv run bondval value INE115A07RE1 --as-of 2026-12-04 --ticket 5 --data data/processed --artifacts reports/fast/artifacts
+uv run bondval backtest --data data/processed --fast --out reports/fast --value INE115A07RE1 --as-of 2026-12-04 --ticket 5
 ```
 
 ## CLI
@@ -119,14 +134,14 @@ uv run bondval value INE115A07RE1 --as-of 2026-12-04 --ticket 5 --data data/proc
 | command | purpose |
 |---|---|
 | `bondval build --nse --fbil --nsdl --crd --out` | raw files → processed store + data-quality report |
-| `bondval backtest --data --out [--fast\|--full] [--test-start --test-end]` | walk-forward backtest, report, serving artifacts |
+| `bondval backtest --data --out [--fast\|--full] [--test-start --test-end] [--value ISIN... --as-of --ticket]` | walk-forward backtest, report, serving artifacts; optionally value bonds with the new artifacts |
 | `bondval report --results --data` | regenerate a report from a saved backtest |
 | `bondval value ISIN... --as-of --ticket --data --artifacts` | JSON valuation(s) or typed refusal |
 | `bondval bench --data --artifacts` | benchmarks |
-| `bondval serve --data --artifacts [--port]` | API + UI |
+| `bondval serve --data --artifacts [--port] [--read-only]` | API + UI |
 
-API: `GET /value?isin=&as_of=&ticket=`, `GET /bond/{isin}`, `GET /history/{isin}?days=&ticket=`, `GET /health`, and the UI at `/`.
+API: `GET /value?isin=&as_of=&ticket=`, `GET /bond/{isin}`, `GET /history/{isin}?days=&ticket=&end=`, `POST /api/batch`, `GET /api/universe`, `GET /api/reports`, `GET /api/data`, `GET /api/docs/{name}`, `POST /api/jobs/{backtest|bench|build|verify}`, `GET /api/jobs/{id}`, `POST /api/reload`, `GET /health`, and the UI at `/`.
 
 ## Data and licensing
 
-All data is real and public; provenance, gaps and terms are in [data/SOURCES.md](data/SOURCES.md). Raw files are not committed. NSE, FBIL and NSDL restrict commercial reuse, and this is a non-commercial academic submission. The repo ships only a modest processed sample plus the scripts that rebuild everything from raw.
+All data is real and public; provenance, gaps and terms are in [data/SOURCES.md](data/SOURCES.md). Raw files are not committed. NSE, FBIL and NSDL restrict commercial reuse, and this is a non-commercial academic submission. The repo ships the processed store (aggregated price points, reference terms, daily curves, rating events) and a smaller sample cut from it, plus the scripts that rebuild both from raw.

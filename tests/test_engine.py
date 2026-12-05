@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, timedelta
 
 import numpy as np
 import pytest
@@ -200,11 +200,13 @@ def test_rough_conventions_are_priced_and_flagged(engine, tiny_store):
     b = tiny_store.bonds
     old = b.loc["INE001A07011", "conv_status"]
     b.loc["INE001A07011", "conv_status"] = "rough"
+    engine.clear_caches()
     try:
         v = engine.value("INE001A07011", AS_OF, 5.0)
         assert not isinstance(v, Unpriceable) and "rough_conventions" in v.flags
     finally:
         b.loc["INE001A07011", "conv_status"] = old
+        engine.clear_caches()
 
 
 def test_rough_conventions_widen_the_rupee_range_only(engine, tiny_store):
@@ -212,6 +214,7 @@ def test_rough_conventions_widen_the_rupee_range_only(engine, tiny_store):
     old = b.loc["INE001A07011", "conv_status"]
     base = engine.value("INE001A07011", AS_OF, 5.0)
     b.loc["INE001A07011", "conv_status"] = "rough"
+    engine.clear_caches()
     try:
         v = engine.value("INE001A07011", AS_OF, 5.0)
         assert v.quantiles["price"][0.05] == pytest.approx(base.quantiles["price"][0.05] - 0.5)
@@ -221,3 +224,19 @@ def test_rough_conventions_widen_the_rupee_range_only(engine, tiny_store):
         assert r.price_q05 == pytest.approx(v.quantiles["price"][0.05]) and r.price_q95 == pytest.approx(v.quantiles["price"][0.95])
     finally:
         b.loc["INE001A07011", "conv_status"] = old
+        engine.clear_caches()
+
+
+def test_value_history_equals_daily_scalar_valuations(engine):
+    days = [AS_OF - timedelta(days=k) for k in range(0, 15)]
+    h = engine.value_history("INE001A07011", days, 5.0)
+    assert len(h) == len(days)
+    for r in h.itertuples(index=False):
+        v = engine.value("INE001A07011", r.date, 5.0)
+        if isinstance(v, Unpriceable):
+            assert r.status == v.reason
+            continue
+        assert r.status == "ok"
+        assert r.spread_bp == pytest.approx(v.spread_bp, abs=1e-9) and r.clean_price == pytest.approx(v.clean_price, abs=1e-8)
+        for a_, col in zip(QUANTILES, ("price_q05", "price_q10", "price_q25", "price_q50", "price_q75", "price_q90", "price_q95")):
+            assert getattr(r, col) == pytest.approx(v.quantiles["price"][a_], abs=1e-8)
