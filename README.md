@@ -63,7 +63,7 @@ Other targets:
 
 Everything `make run` prints is deterministic: the same commit gives the same numbers on any machine. We checked this on CI. The Docker run on a Linux GitHub runner (Python 3.12.8) printed the same headline and the same three valuations, to the last digit, as a native Windows run (Python 3.12.13). Only the timings and the report path's slashes differ.
 
-1. Check out the submitted commit: `git clone https://github.com/ISHANTARE/illiquid_bond_valuation_project && cd illiquid_bond_valuation_project && git checkout <SHA>`.
+1. Check out the submitted commit: `git clone https://github.com/ISHANTARE/yubi-challenge-ishan-tare && cd yubi-challenge-ishan-tare && git checkout <SHA>`.
 2. Run it, either way:
    - `docker build -t bondval . && docker run --rm bondval` (needs only Docker; base images pinned by digest, Python packages by hash), or
    - install [uv](https://docs.astral.sh/uv/) 0.10.9, `uv sync --frozen`, then `make run` (or the PowerShell command above).
