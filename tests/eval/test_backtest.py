@@ -163,10 +163,11 @@ def test_default_calibration_window_is_three_months():
     assert BacktestConfig().calib_months == 3
 
 
-def test_keep_returns_final_aci_alpha(tiny_store):
+def test_keep_returns_served_alphas_capped_at_nominal(tiny_store):
     keep = {}
     run_backtest(tiny_store, CFG, keep=keep)
-    assert 0.001 <= keep["aci_alpha"] <= 0.5
+    assert set(keep["served_alphas"]) == {0.5, 0.8, 0.9}
+    assert all(0.001 <= a <= 1.0 - lvl + 1e-12 for lvl, a in keep["served_alphas"].items())
 
 
 def test_headline_reports_clustered_cis_and_all_rows(results):
@@ -218,3 +219,35 @@ def test_fold_prices_match_scalar_pricing(results, tiny_store):
         if checked >= 60:
             break
     assert checked > 10
+
+
+def test_empty_test_window_raises_a_clear_error(tiny_store):
+    with pytest.raises(ValueError, match="no test prints"):
+        run_backtest(tiny_store, BacktestConfig(test_start=date(2030, 1, 1), fast=True))
+
+
+def test_test_months_counts_back_from_the_last_print(tiny_store):
+    from bondval.eval.backtest import resolve_window
+
+    start, end = resolve_window(tiny_store, BacktestConfig(test_months=2))
+    assert start == date(tiny_store.last_date.year, tiny_store.last_date.month - 1, 1)
+    assert end == tiny_store.last_date
+
+
+def test_all_bands_get_online_aci_and_a_capped_served_alpha(results):
+    for lvl in (50, 80, 90):
+        assert f"covered_{lvl}_aci" in results.columns and f"covered_{lvl}_cqr" in results.columns
+    for f in results.attrs["folds"]:
+        for lvl, a in f["served_alphas"].items():
+            assert 0.001 <= a <= 1.0 - float(lvl) + 1e-12  # the served band is never narrower than nominal CQR
+
+
+def test_report_separates_served_cqr_and_refusals(results, tiny_store, tmp_path):
+    from bondval.eval.report import headline, write_report
+
+    h = headline(results.reset_index(drop=True))
+    for k in ("cov90_cqr", "cov90_aci", "share_refused_range_too_wide", "cov90_where_served", "cov90_price_retail"):
+        assert k in h, k
+    md = write_report(results, tiny_store, CFG, tmp_path).read_text(encoding="utf-8")
+    assert "## Rupee accuracy by convention fit and ticket size" in md
+    assert "last price MAE ₹/100" in md

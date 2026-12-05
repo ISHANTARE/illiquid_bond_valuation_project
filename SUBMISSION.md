@@ -14,51 +14,52 @@ Most Indian corporate bonds, especially the retail NCDs Yubi Wealth sells, trade
 2. **Anchor:** the bond's last spread over government yields plus a damped peer move; else its issuer's other bonds; else the rating × maturity peer level.
 3. LightGBM corrects it for ticket size, staleness, rating and liquidity.
 4. Conformal calibration produces 50/80/90% ranges.
-5. Exact bond maths converts spread → yield → clean price; bad inputs get a typed refusal.
+5. Exact bond maths converts spread → yield → clean price; bad inputs, inactive ISINs and ranges wider than 500 bp get typed refusals.
 
-Trade-offs: explainable anchor plus residual over a black box; spread as the target (comparable across bonds); real data only (4.5 M NSE trades, 2021–26).
+Trade-offs: explainable anchor plus residual over a black box; spread target (comparable across bonds); real data only (4.5 M NSE trades, 2021–26).
 
 ## 3. User Interface Design
 
-`bondval serve`, six views. One bond: price within its 90% range, a fan chart of the prior 60 days' valuations over real trades coloured by ticket size, the anchor → correction → range → price steps, drivers and plain-language flags. Also many bonds (CSV), backtest reports and new runs, benchmarks, data quality and rebuild, independent checks.
+`bondval serve`, six views. One bond: price within its 90% range, a 60-day fan chart over real trades coloured by ticket size, the anchor → correction → range → price steps, drivers and plain-language flags (in-sample past dates labelled). Also many bonds (CSV), backtests, benchmarks, data quality, independent checks.
 
 ## 4. System Architecture & Technical Approach
 
-- **Data:** tolerant CBRICS reader; dedupe by maximum per-file multiplicity; coupon conventions inferred per ISIN by reproducing NSE's (price, yield) pairs, tiered by fit (exact, ₹0.10, ₹0.50). A print's yield is the one implied by its exact price when that matches NSE's (often rounded) yield, else NSE's.
-- **No market look-ahead:** models read only `MarketStore.as_of(d)`. Caveats: static terms are inferred from each bond's latest trades, 7% of trades (unreconciled conventions) are excluded, and NSDL rating snapshots back-fill dated ratings (audited per year).
-- **Model:** causal EWMA peer index; deterministic LightGBM (L1 point + seven quantiles); Mondrian CQR by rating × staleness (fallback staleness → rating → global, 3-month window) plus Adaptive Conformal Inference, whose final state is served.
-- **Runtime:** Numba pricing kernels, FastAPI, uv lockfile, Docker.
+- **Data:** tolerant CBRICS reader; dedupe by maximum per-file multiplicity; coupon conventions inferred per ISIN by reproducing NSE's (price, yield) pairs, tiered by fit (exact, ₹0.10, ₹0.50); no zero-coupon fits when NSDL lists periodic coupons.
+- **No market look-ahead:** models read only `MarketStore.as_of(d)`. Caveats: static terms come from latest trades; 8% of trades (unreconciled) are excluded; NSDL snapshots back-fill ratings (audited).
+- **Model:** causal EWMA peer index; deterministic LightGBM (L1 point + seven quantiles); Mondrian CQR by rating × staleness × ticket size (3-month window); each band's miscoverage frozen monthly from adaptive (ACI) paths, never below plain CQR. The backtest scores exactly this served policy.
+- **Runtime:** Numba pricing kernels, FastAPI, uv lockfile, digest-pinned Docker.
 
 ## 5. Invariants, Concurrency & Edge Conditions
 
-Tested (250+ tests): price(yield(p)) = p; price decreasing in yield; par on coupon dates; accrued bounds; NSE conventions on real trades; monotone quantiles containing the median; ₹ quantiles mirror yield quantiles plus the fit tolerance; determinism; **no look-ahead** (poisoning data dated ≥ *d* leaves valuations as of *d* bit-identical, also on real data). Hypothesis fuzzes ISINs, dates and NaN/∞ tickets: always a valuation or `Unpriceable`. Concurrency: read-only engine, idempotent caches, one background job at a time. `tools/verify.py` re-derives ingest, pricing, curves, prints and ratings independently (`docs/verification.md`).
+Tested (300+ tests): price(yield(p)) = p; price decreasing in yield; par on coupon dates; NSE conventions on real trades; monotone quantiles; **no look-ahead** (poisoning data dated ≥ *d* leaves valuations as of *d* bit-identical). Hypothesis fuzzes ISINs, any date and NaN/∞ tickets: always a valuation or `Unpriceable`, never a 500. `make run` derives window, date and demo bonds from the data (checked on a 2023-only store). Concurrency: read-only engine, idempotent caches, one background job at a time. `tools/verify.py` re-derives ingest, pricing, curves and ratings independently.
 
 ## 6. Empirical Benchmarks & Performance Metrics
 
-Walk-forward 2021-12 → 2026-12, quarterly retraining; 80,733 test prints (9,037 bonds) idle 7+ days.
+Walk-forward 2021-12 → 2026-12, quarterly retraining; 80,481 test prints (8,866 bonds) idle 7+ days, scored on the served ranges.
 
 | | result |
 |---|---|
-| 90% coverage | 0.892 [0.890, 0.894]; day-bootstrap [0.888, 0.896]; ACI 0.899 |
-| 80% / 50% | 0.792 / 0.495 |
-| 90% ₹ coverage | 0.908 where conventions fit NSE (80% of prints); 0.883 overall |
-| MAE bp, 72,703 common rows | model 25.69; last spread 27.87; peer 69.08; last price 90.34 |
-| paired gain vs last spread | -2.18 bp [-2.35, -2.01]; all-rows MAE 33.01, median 12.70 |
-| MAE ₹/100 | model 0.794; last price 0.823 |
+| 90% coverage | 0.904 [0.902, 0.906]; day-bootstrap [0.900, 0.908]; plain CQR 0.893 |
+| 80% / 50% | 0.810 / 0.532 |
+| 90% by ticket | inst 0.904, mid 0.908, retail 0.900 |
+| 90% ₹ coverage | 0.919 where conventions fit NSE (80% of prints); 0.896 overall; retail 0.875 |
+| MAE bp, 72,633 common rows | model 25.65; last spread 27.86; peer 69.06; last price 89.37 |
+| paired gain vs last spread | -2.22 bp [-2.38, -2.05]; all-rows MAE 32.11, median 12.61 |
+| MAE ₹/100 | model 0.774; last price 0.823 |
 
-The model beats last spread every year and in every staleness bucket. Speed (16-thread laptop, full store): valuation p50 48.0 ms; 3,546 live bonds in 2.09 s; `make run` 42 s; CI Docker build+run 98 s.
+The model beats last spread every year and staleness bucket. Serving refuses the ~3% of prints whose range exceeds 500 bp. Speed (16-thread laptop, full store): valuation p50 59.3 ms; 3,456 live bonds in 3.91 s; `make run` 43 s.
 
 ## 7. Trade-Off Analysis & Scalability Limits
 
-- The peer-move constant τ was chosen on 2023–26; anchor MAE moves ≤ 1.9 bp/year across τ ∈ [60, 240].
-- 20% of test prints don't fit our conventions exactly; their ₹ range adds the fit tolerance (≤ ₹0.50), flagged.
-- Callables use the last quoted call date (no published call schedules).
-- **10× bottlenecks:** per-request lookups are fixed (per-bond row index, one feature matrix per request). Remaining: convention inference (make incremental), full re-aggregation per build (month-partitioned Parquet), GBM training (subsample).
+- 2021–26 doubled as development data (τ, calibration window, fallbacks); an unmoved last spread scores slightly better than the damped peer move.
+- 20% of prints don't fit our conventions: their ₹ figures are flagged, and there the last traded price is more accurate.
+- Not modelled: instalment redemptions, record-date (ex-interest) periods, call schedules (last quoted call date used).
+- **10× bottlenecks:** convention inference (make incremental), full re-aggregation per build (month-partitioned Parquet), GBM training (subsample).
 
 ## 8. AI Assistance Audit Log
 
-Tool: Claude Code (Claude Opus). `docs/ai-log.md` logs eleven real AI-introduced flaws, e.g.:
+Tool: Claude Code (Claude Opus). `docs/ai-log.md` logs fourteen real AI-introduced flaws, e.g.:
 
-- **Wrong yield convention:** "≤ 1 year → simple yield" reconciled only 22.8% of trades; a grid search showed NSE uses simple yield only in the final coupon period.
-- **Zero coupons that weren't:** NSE often reports coupon 0.0; trusting it refused a third of bonds until a UI test on a real NSE file exposed it.
-- **Overclaimed coverage:** a fresh-context AI critique found the served ₹ range covered 85.8%, not 90%; fixed with price-implied yields and served ACI state.
+- **Wrong yield convention:** "≤ 1 year → simple yield" reconciled 22.8% of trades; NSE uses simple yield only in the final coupon period.
+- **Coupon bonds fitted as zero coupons:** a solved redemption accidentally fitted 457 coupon bonds (₹ errors up to ₹17); found by a fresh-context review.
+- **Served ranges weren't the validated ones:** serving used the last adaptive state, 90% band only; now the backtest scores the served policy.

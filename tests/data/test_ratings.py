@@ -137,3 +137,14 @@ def test_book_accepts_string_dtype_grades():
     sec = SEC.copy()
     sec["grade"] = sec["grade"].astype("string")
     assert RatingBook(EV, sec).rating_as_of("INE003C07041", date(2025, 7, 1)).grade == "A"
+
+
+def test_no_dated_events_falls_back_to_snapshot():
+    # CF-CRD files are optional: an empty event list must still give snapshot/unknown ratings (it used to raise MergeError)
+    from bondval.data.ratings import load_crd_events
+
+    book = RatingBook(load_crd_events([]), SEC)
+    q = pd.DataFrame({"isin": ["INE001A07011", "INE003C07041", "INE004D07055"], "date": [date(2025, 7, 1)] * 3})
+    vec = book.ratings_as_of(q)
+    assert list(vec["rating_source"]) == ["snapshot_bond", "snapshot_issuer", "unknown"]
+    assert list(vec["grade"][:2]) == ["AAA", "A"]

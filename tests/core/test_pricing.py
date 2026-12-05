@@ -14,7 +14,7 @@ from bondval.core.pricing import (
 )
 from bondval.core.schedule import BondTerms, cashflows
 
-# Real NSE trades (see docs/HANDOFF.md §6): residual life <= 1y is quoted on a simple yield.
+# Real NSE trades (see docs/ai-log.md, entries 3 and 5): a bond's final coupon period is quoted on a simple yield.
 LICHF = BondTerms("INE115A07RE1", 0.0773, 1, date(2027, 3, 18))
 RIL = BondTerms("INE002A07809", 0.0779, 1, date(2033, 11, 10), coupon_daycount="act365")
 

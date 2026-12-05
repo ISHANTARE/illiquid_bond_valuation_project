@@ -135,7 +135,7 @@ def test_read_only_turns_jobs_and_reload_off(tiny_store, tmp_path):
     peer = PeerIndex.build(peer_inputs(tiny_store))
     gbm, cqr = train_models(tiny_store, peer, date(2025, 5, 1), date(2025, 5, 1), date(2025, 6, 1), fast=True)
     c = TestClient(create_app(Engine(tiny_store, peer, gbm, cqr), root=tmp_path, read_only=True))
-    assert c.post("/api/jobs/bench", json={}).status_code == 403 and c.post("/api/reload").status_code == 403
+    assert c.post("/api/jobs/bench", json={}).status_code == 403 and c.post("/api/reload", json={}).status_code == 403
     assert c.get("/api/info").json()["jobs_enabled"] is False
 
 
@@ -168,3 +168,31 @@ def test_history_window_ends_at_the_requested_day(client):
     assert h["valuations"] and max(p["date"] for p in h["valuations"]) <= "2025-06-11"
     assert all(p["date"] <= "2025-06-11" for p in h["prints"])
     assert client.get("/history/INE001A07011", params={"end": "nope"}).status_code == 400
+
+
+@pytest.mark.parametrize("method,url,body", [
+    ("get", "/value?isin=INE001A07011&as_of=9999-12-31&ticket=5", None),
+    ("get", "/value?isin=INE001A07011&as_of=0001-01-01&ticket=5", None),
+    ("get", "/history/INE001A07011?end=0001-01-03", None),
+    ("get", "/history/INE001A07011?end=9999-12-31", None),
+    ("get", "/api/universe?as_of=0001-01-01", None),
+    ("post", "/api/batch", {"isins": 5, "as_of": "2025-06-11", "ticket": 5}),
+    ("post", "/api/batch", {"isins": ["INE001A07011"], "as_of": "9999-12-31", "ticket": 5}),
+])
+def test_extreme_inputs_are_client_errors_not_500s(client, method, url, body):
+    r = client.get(url) if method == "get" else client.post(url, json=body)
+    assert 400 <= r.status_code < 500, (url, r.status_code, r.text[:200])
+
+
+@pytest.mark.parametrize("url", ["/api/jobs/bench", "/api/reload"])
+def test_state_changing_posts_need_json(client, url):
+    # a cross-site "simple request" (no body or text/plain) must not start jobs or reload; the UI always sends JSON
+    r = client.post(url, headers={"Origin": "https://evil.example"})
+    assert r.status_code == 415
+    r = client.post(url, content="x", headers={"Content-Type": "text/plain"})
+    assert r.status_code == 415
+
+
+def test_history_reports_the_fitted_period(client):
+    r = client.get("/history/INE001A07011", params={"days": 10, "ticket": 5, "end": "2025-06-11"})
+    assert r.status_code == 200 and "fitted_through" in r.json()

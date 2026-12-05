@@ -7,11 +7,13 @@ const BUCKET = { retail: "Retail", mid: "Mid", inst: "Institutional" };
 const REASONS = {
   unknown_isin: "This ISIN isn't in the NSDL reference data or the NSE trade history. Check the 12-character code.",
   matured: "This bond matures on or before the settlement date, so there is nothing left to price.",
-  invalid_ticket: "Enter a ticket size above zero, in ₹ lakh (5 means ₹5,00,000).",
+  invalid_ticket: "Enter a ticket size from ₹0.001 lakh to ₹10,00,000 lakh (5 means ₹5,00,000).",
   as_of_out_of_range: "Pick a date inside the data window: after the first trade on file and at most a month after the last.",
   no_curve: "There is no government curve within 7 days before this date.",
   unreconciled_conventions: "NSE's own prices for this bond don't match any coupon convention we can infer, so a ₹ price would be a guess.",
   no_peer_data: "There is no market data yet for bonds like this one on that date.",
+  inactive_isin: "NSDL doesn't list this ISIN as active and it hasn't traded for over a year, so it may no longer exist (for example, replaced by a new ISIN after a merger).",
+  range_too_wide: "The data can't pin this bond down: its 90% range would be more than 500 bp wide, so a price would mean little.",
 };
 const FEATURE_NAMES = {
   anchor_kind: "Starting-point type", anchor_age: "Days since the starting trade", anchor_n_sources: "Number of source bonds",
@@ -66,7 +68,11 @@ async function run(isin, ticket, asOf) {
   $("fan").innerHTML = "";
   const h = await getJSON(`/history/${isin}?days=60&ticket=${ticket}&end=${asOf}`);
   if (h.ok) drawFan(h.body, v.body);
-  $("chart-note").textContent = h.ok ? `The 60 days up to ${longDate(asOf)}, each day valued with only the data before it. Ticket ₹${fmt(ticket, 2)} lakh.` : "";
+  const fitted = h.ok && h.body.fitted_through;
+  const caveat = fitted && asOf <= fitted
+    ? ` Caution: the served model was calibrated on trades through ${longDate(fitted)}, so on these past days it has seen the outcomes and its ranges look better than a live forecast would. The Backtests view has the honest out-of-sample record.`
+    : "";
+  $("chart-note").textContent = h.ok ? `The 60 days up to ${longDate(asOf)}, each day valued with the market data before it. Ticket ₹${fmt(ticket, 2)} lakh.${caveat}` : "";
 }
 
 function renderValuation(v, ref) {
@@ -98,7 +104,7 @@ function renderValuation(v, ref) {
   const steps = [
     ["Starting point", `${fmt(a.spread_bp, 0)} bp`, `${kindText}${a.kind === "peer" ? "" : Math.abs(a.move_bp ?? 0) < 0.5 ? ", with no adjustment needed for market moves since" : `, adjusted ${sign(a.move_bp, 0)} bp for how similar bonds have moved since`}.`],
     ["Model correction", `${sign(v.correction_bp, 0)} bp`, "A gradient-boosted model trained on years of earlier trades adjusts for ticket size, staleness, rating and liquidity."],
-    ["Spread over the government curve", `${fmt(v.spread_bp, 0)} bp`, `The 90% range is ${fmt(sq["0.05"], 0)} to ${fmt(sq["0.95"], 0)} bp, calibrated on last month's out-of-sample errors for bonds of this rating and staleness.`],
+    ["Spread over the government curve", `${fmt(v.spread_bp, 0)} bp`, `The 90% range is ${fmt(sq["0.05"], 0)} to ${fmt(sq["0.95"], 0)} bp, calibrated on the last three months' out-of-sample errors for bonds of this rating, staleness and ticket size.`],
     ["Price", `₹${fmt(v.clean_price, 3)}`, `Yield ${fmt(v.yield * 100, 3)}% = government curve ${fmt(v.curve_rate * 100, 3)}% (FBIL, ${longDate(v.curve_date)}) + spread, converted with the bond's own coupon schedule.`],
   ];
   for (const [t, val, why] of steps) {
@@ -116,6 +122,7 @@ function renderValuation(v, ref) {
   if (v.flags.includes("rough_conventions")) notes.push("Price approximate: this bond's coupon schedule isn't published, and our best fit misses NSE's own prices by up to ₹0.50 per ₹100. The yield and spread come from NSE's reported yields and are unaffected.");
   if (v.flags.includes("terms_from_nsdl")) notes.push("Coupon terms come from NSDL because the bond has no trade history to check them against.");
   if (v.flags.includes("cqr:global")) notes.push("Few comparable errors to calibrate on, so the range uses the whole market's errors.");
+  if (v.flags.includes("in_sample_model")) notes.push("This date is inside the period the served model was fitted on, so this is a look back, not a forecast: the range is likely tighter than it would have been at the time.");
   if (v.flags.includes("low_confidence")) notes.push("Low confidence: neither this bond nor its issuer has usable trades, so the price comes from similar bonds and the range is wide.");
   if (v.flags.includes("price_conventions_unverified")) notes.push("NSE's latest price and yield for this bond don't match our inferred coupon schedule, so treat the ₹ figures with care; the yield and spread are unaffected.");
   $("flags").textContent = notes.join(" ");

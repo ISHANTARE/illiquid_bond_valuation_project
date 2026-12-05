@@ -32,6 +32,9 @@ from bondval.model.gbm import QUANTILES, GbmBundle
 from bondval.model.peer import PeerIndex, peer_inputs, rating_bucket
 
 MAX_DATA_AGE_DAYS = 31  # refuse to value further than this past the last data date
+INACTIVE_AFTER_DAYS = 365  # a bond NSDL doesn't list as active, with no trade for this long, may no longer exist
+# (e.g. HDFC Ltd's ISINs, replaced by HDFC Bank ISINs in July 2023): refused rather than priced from stale peers
+MAX_RANGE_BP = 500.0  # a 90% spread range wider than this says nothing useful about the price: refuse instead
 
 
 @dataclass(frozen=True)
@@ -97,7 +100,9 @@ def training_frame(store: MarketStore, peer: PeerIndex, prints: pd.DataFrame) ->
 
 
 def cqr_groups(q: pd.DataFrame, a: pd.DataFrame) -> pd.DataFrame:
-    return pd.DataFrame({"rating_bucket": q["rb"].to_numpy(), "staleness": staleness_buckets(a["anchor_age"])})
+    """Mondrian groups: rating bucket x staleness of the anchor x ticket bucket (retail / mid / inst)."""
+    return pd.DataFrame({"rating_bucket": q["rb"].to_numpy(), "staleness": staleness_buckets(a["anchor_age"]),
+                         "ticket_bucket": q["bucket"].astype(str).to_numpy()})
 
 
 def train_models(store: MarketStore, peer: PeerIndex, train_end: date, calib_start: date, calib_end: date,
@@ -121,9 +126,24 @@ def train_models(store: MarketStore, peer: PeerIndex, train_end: date, calib_sta
 
 
 # ---------------------------------------------------------------- engine
+def _pay_at_maturity_redemption(c: float, allotted, matures, coupon_type) -> float | None:
+    """Redemption per 100 of an NSDL bond paying coupon ``c`` only at maturity: compounded annually for
+    "Compounding" (cumulative) bonds, simple otherwise; None when the term or type is unknown."""
+    if _na(allotted) or _na(coupon_type) or str(coupon_type) not in ("Compounding", "Simple"):
+        return None
+    years = (pd.Timestamp(matures) - pd.Timestamp(allotted)).days / 365.0
+    if years <= 0:
+        return None
+    return 100.0 * ((1.0 + c) ** years if str(coupon_type) == "Compounding" else 1.0 + c * years)
+
+
+MIN_TICKET_LAKH, MAX_TICKET_LAKH = 0.001, 1e6  # Rs 100 to Rs 10,000 crore: outside this a "ticket" is an input error
+
+
 def _finite_positive(x) -> bool:
+    """A usable ticket size in rupees lakh."""
     try:
-        return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x) and x > 0
+        return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x) and MIN_TICKET_LAKH <= x <= MAX_TICKET_LAKH
     except TypeError:
         return False
 
@@ -138,7 +158,8 @@ def _na(x) -> bool:
 class Engine:
     def __init__(self, store: MarketStore, peer: PeerIndex, gbm: GbmBundle, cqr: MondrianCQR) -> None:
         self.store, self.peer, self.gbm, self.cqr = store, peer, gbm, cqr
-        self.aci_alpha: float | None = None  # adaptive miscoverage for the 90% band, carried over from the backtest
+        self.served_alphas: dict[float, float] | None = None  # per band (0.5/0.8/0.9): miscoverage from the backtest's ACI
+        self.fitted_through: date | None = None  # last date whose trades the served models were fitted or calibrated on
         self._static: dict = {}  # per-bond (scope refusal, terms, flags); the bond table is read-only while serving
 
     def clear_caches(self) -> None:
@@ -152,7 +173,10 @@ class Engine:
         self.gbm.save(d / "gbm")
         self.cqr.save(d / "cqr.json")
         (d / "meta.json").write_text(json.dumps({"peer_halflife_days": self.peer.halflife_days, "data_through": str(self.store.last_date),
-                                                "aci_alpha": self.aci_alpha}), encoding="utf-8")
+                                                "served_alphas": None if self.served_alphas is None else
+                                                {str(k): v for k, v in self.served_alphas.items()},
+                                                "fitted_through": None if self.fitted_through is None else str(self.fitted_through)}),
+                                    encoding="utf-8")
 
     @classmethod
     def from_artifacts(cls, artifacts_dir: Path, store: MarketStore) -> Engine:
@@ -160,11 +184,16 @@ class Engine:
         meta = json.loads((d / "meta.json").read_text(encoding="utf-8"))
         peer = PeerIndex.build(peer_inputs(store), halflife_days=meta["peer_halflife_days"])
         e = cls(store, peer, GbmBundle.load(d / "gbm"), MondrianCQR.load(d / "cqr.json"))
-        e.aci_alpha = meta.get("aci_alpha")
+        if meta.get("fitted_through"):
+            e.fitted_through = date.fromisoformat(meta["fitted_through"])
+        if meta.get("served_alphas"):
+            e.served_alphas = {float(k): float(v) for k, v in meta["served_alphas"].items()}
+        elif meta.get("aci_alpha") is not None:  # artifacts saved before every band had its own state
+            e.served_alphas = {0.90: float(meta["aci_alpha"])}
         return e
 
     def _alphas(self) -> dict[float, float] | None:
-        return None if self.aci_alpha is None else {0.90: float(self.aci_alpha)}
+        return self.served_alphas
 
     @classmethod
     def load(cls, artifacts_dir: Path, data_dir: Path) -> Engine:
@@ -188,6 +217,11 @@ class Engine:
             return None, []
         if int(freq) > 0 and float(cpn) <= 0:
             return None, []
+        if int(freq) == 0 and float(cpn) > 0:  # interest paid at maturity: the redemption carries the accumulated coupon
+            r = _pay_at_maturity_redemption(float(cpn) / 100.0, b.get("allotment_date"), mat, b.get("coupon_type"))
+            if r is None:
+                return None, []
+            return BondTerms(isin, 0.0, 0, pd.Timestamp(mat).date(), redemption=r), ["terms_from_nsdl"]
         return BondTerms(isin, float(cpn) / 100.0, int(freq), pd.Timestamp(mat).date()), ["terms_from_nsdl"]
 
     # -- valuation
@@ -197,8 +231,8 @@ class Engine:
             return Unpriceable("invalid_ticket")
         if isinstance(as_of, datetime):
             as_of = as_of.date()
-        if not isinstance(as_of, date):
-            return Unpriceable("as_of_out_of_range")
+        if not isinstance(as_of, date) or as_of <= self.store.first_date or as_of > self.store.last_date + timedelta(days=MAX_DATA_AGE_DAYS):
+            return Unpriceable("as_of_out_of_range")  # checked first: date arithmetic below overflows near date.max
         if not isinstance(isin, str) or len(isin) != 12 or isin not in self.store.bonds.index:
             return Unpriceable("unknown_isin")
         static = self._static.get(isin)
@@ -215,8 +249,6 @@ class Engine:
         settle = next_weekday(as_of)
         if terms.maturity <= settle:
             return Unpriceable("matured")
-        if as_of <= self.store.first_date or as_of > self.store.last_date + timedelta(days=MAX_DATA_AGE_DAYS):
-            return Unpriceable("as_of_out_of_range")
         view = self.store.as_of(as_of)
         try:
             curve = view.curve
@@ -224,12 +256,18 @@ class Engine:
             return Unpriceable("no_curve")
         workout, workout_type = terms.maturity, "YTC" if terms.perpetual else "YTM"
         last = view.last_print_of(isin)
+        if not self._nsdl_active(isin) and (last is None or (as_of - last["date"]).days > INACTIVE_AFTER_DAYS):
+            return Unpriceable("inactive_isin")
         if last is not None and "yield_source" in last.index and last["yield_source"] == "nse":
             flags.append("price_conventions_unverified")  # our inferred conventions did not reproduce NSE's latest print
         if last is not None and last["yield_type"] in ("YTC", "YTP") and settle < last["workout"] < terms.maturity:
             workout, workout_type = last["workout"], str(last["yield_type"])
             flags.append("call_workout")
         return dict(as_of=as_of, terms=terms, flags=flags, settle=settle, workout=workout, workout_type=workout_type, view=view, curve=curve)
+
+    def _nsdl_active(self, isin: str) -> bool:
+        st = self.store.bonds.at[isin, "status"] if "status" in self.store.bonds.columns else None
+        return isinstance(st, str) and st == "Active"
 
     def value_batch(self, isins, as_of: date, ticket_lakh: float) -> pd.DataFrame:
         """Vectorised valuation of many bonds on one date (see ``_value_rows``)."""
@@ -264,9 +302,11 @@ class Engine:
         X = build_features(self.store, self.peer, q, a)
         M = self.gbm.matrix(X)  # convert once for all nine predictions
         correction = float(self.gbm.predict_point(M)[0])
-        qa, cqr_flags = self.cqr.apply(self.gbm.predict_quantiles(M), pd.DataFrame({"rating_bucket": [rb], "staleness": [staleness_bucket(anchor.age_days)]}),
-                                        alphas=self._alphas())
+        groups = pd.DataFrame({"rating_bucket": [rb], "staleness": [staleness_bucket(anchor.age_days)], "ticket_bucket": [bucket]})
+        qa, cqr_flags = self.cqr.apply(self.gbm.predict_quantiles(M), groups, alphas=self._alphas())
         spread_q = anchor.spread_bp + qa[0]
+        if spread_q[-1] - spread_q[0] > MAX_RANGE_BP:
+            return Unpriceable("range_too_wide")
         spread = anchor.spread_bp + correction
         yield_q = curve_rate + spread_q / 1e4
         y = curve_rate + spread / 1e4
@@ -284,6 +324,8 @@ class Engine:
         top = sorted(zip(FEATURES, contrib.tolist()), key=lambda t: -abs(t[1]))[:5]
 
         flags += [f"anchor:{anchor.kind}", cqr_flags[0]]
+        if self.fitted_through is not None and as_of <= self.fitted_through:
+            flags.append("in_sample_model")  # a past date the served model was fitted on: not an out-of-sample forecast
         if anchor.kind == "peer":
             flags.append("low_confidence")  # no trades of this bond or issuer: the range is wide by design
         if rating.source.startswith("snapshot"):
@@ -385,6 +427,9 @@ def _value_rows(self: Engine, isins, dates, ticket_lakh: float) -> pd.DataFrame:
         pq[m] = widen_price_quantiles(QUANTILES, pq[m], st)
     idx = np.asarray(ok)
     out.loc[idx[~finite], "status"] = "no_peer_data"
+    wide = finite & (qa[:, -1] - qa[:, 0] > MAX_RANGE_BP)
+    out.loc[idx[wide], "status"] = "range_too_wide"
+    finite = finite & ~wide
     out.loc[idx, "spread_bp"] = np.where(finite, spread, np.nan)
     out.loc[idx, "yield"] = np.where(finite, y, np.nan)
     out.loc[idx, "clean_price"] = np.where(finite, price_at(np.where(finite, y, np.nan)), np.nan)

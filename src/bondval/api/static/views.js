@@ -7,6 +7,7 @@
   const SHORT = {
     ok: "Priced", unknown_isin: "Unknown ISIN", matured: "Matured", invalid_ticket: "Bad ticket", as_of_out_of_range: "Date outside the data",
     no_curve: "No government curve", unreconciled_conventions: "Schedule doesn't match NSE", no_peer_data: "No comparable data",
+    inactive_isin: "Not active", range_too_wide: "Range too wide",
   };
   const shortReason = (s) => SHORT[s] || (s && s.startsWith("out_of_scope:") ? `Out of scope (${s.split(":")[1].replace("_", "-")})` : s);
   const ANCHOR = { own: "Own last trade", issuer: "Issuer's bonds", peer: "Similar bonds" };

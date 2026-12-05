@@ -59,7 +59,14 @@ def main() -> None:
     for r in rows:
         lines.append("| " + " | ".join([str(r["year"]), f"{r['n']:,}"] + [f"{r[c]:.2f}" for c in cols]) + " |")
     spread = (df[[f"τ={t:g}" for t in (60.0, 120.0, 240.0)]].max(axis=1) - df[[f"τ={t:g}" for t in (60.0, 120.0, 240.0)]].min(axis=1)).max()
+    prod = f"τ={MOVE_TAU_DAYS:g}"
+    no_move_wins = [int(r["year"]) for r in rows if r["no move"] < r[prod]]
+    diff = float(np.mean([r[prod] - r["no move"] for r in rows]))  # > 0: the production move is worse than no move
     lines += ["", f"Across τ ∈ [60, 240] the anchor MAE moves by at most {spread:.2f} bp in any year, so the conclusions do not hinge on the exact value.",
+              f"The peer move itself adds nothing: leaving the last spread unmoved beats the production τ in {len(no_move_wins)} of {len(rows)} years "
+              f"({', '.join(map(str, no_move_wins)) or 'none'}); averaged over years it is {abs(diff):.2f} bp {'worse' if diff > 0 else 'better'} than no move. "
+              "The full, undamped move is clearly worse: day-to-day changes in a peer median mostly reflect which bonds happened to trade.",
+              "The 2021–26 window doubled as development data: τ was chosen on it, as were the 3-month calibration window and the CQR fallback order.",
               "The GBM correction on top of the anchor is retrained walk-forward and never sees test months."]
     out = Path("docs/results/sensitivity.md")
     out.write_text("\n".join(lines) + "\n", encoding="utf-8")

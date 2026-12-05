@@ -111,8 +111,8 @@ def load_crd_events(paths: list[Path]) -> pd.DataFrame:
             )
         )
     cols = ["isin", "issuer_key", "agency", "grade", "notch", "action", "rating_date"]
-    if not frames:
-        return pd.DataFrame(columns=cols)
+    if not frames:  # CF-CRD files are optional: a typed empty table keeps every later join valid
+        return pd.DataFrame({c: pd.Series(dtype="int64" if c == "notch" else object) for c in cols})
     ev = pd.concat(frames, ignore_index=True)
     ev = ev[ev["isin"].str.len().eq(12) & ev["grade"].notna() & ev["rating_date"].notna()].copy()
     ev["rating_date"] = ev["rating_date"].dt.date
@@ -151,9 +151,9 @@ def _timeline(events: pd.DataFrame, key: str) -> pd.DataFrame:
     For every (key, event date) the state is the worst over agencies of each agency's latest grade
     on/before that date (worst grade if an agency filed several on one day).
     """
-    cols = [key, "ord", "notch", "last_date", "last_action"]
-    if events.empty:
-        return pd.DataFrame(columns=cols)
+    if events.empty:  # typed, so merge_asof on "ord" works when there are no dated events
+        return pd.DataFrame({key: pd.Series(dtype="str"), "ord": pd.Series(dtype="int64"), "notch": pd.Series(dtype="int64"),
+                             "last_date": pd.Series(dtype=object), "last_action": pd.Series(dtype=object)})
     e = pd.DataFrame({"k": events[key].astype(str).to_numpy(), "agency": events["agency"].astype(str).to_numpy(),
                       "ord": to_ords(events["rating_date"]), "notch": events["notch"].to_numpy(dtype=np.int64),
                       "pri": events["action"].map(lambda a: _ACTION_PRIORITY.get(a, 9)).to_numpy(), "action": events["action"].to_numpy(dtype=object)})

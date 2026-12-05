@@ -4,11 +4,25 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from collections.abc import Callable
+from datetime import date
 from pathlib import Path
 
 Handler = Callable[[argparse.Namespace], int]
 FAST_MAX_TRAIN_ROWS = 150_000  # --fast: the most recent rows only, so the one-command demo fits its 3-minute budget
+MIN_YEAR, MAX_YEAR = 1990, 2199  # dates outside this range are input errors, not market dates
+
+
+def iso_date(text: str) -> date:
+    """argparse type: a YYYY-MM-DD date in a sane range, else a usage error (exit 2) instead of a traceback."""
+    try:
+        d = date.fromisoformat(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"invalid date {text!r}: expected YYYY-MM-DD") from None
+    if not MIN_YEAR <= d.year <= MAX_YEAR:
+        raise argparse.ArgumentTypeError(f"date {text} is outside {MIN_YEAR}-{MAX_YEAR}")
+    return d
 
 
 def _build(args: argparse.Namespace) -> int:
@@ -23,12 +37,10 @@ def _build(args: argparse.Namespace) -> int:
 
 
 def _value(args: argparse.Namespace) -> int:
-    from datetime import date
-
     from bondval.engine import Engine, Unpriceable, to_jsonable
 
     engine = Engine.load(Path(args.artifacts), Path(args.data))
-    vals = [engine.value(i, date.fromisoformat(args.as_of), args.ticket) for i in args.isin]
+    vals = [engine.value(i, args.as_of, args.ticket) for i in args.isin]
     out = [to_jsonable(v) for v in vals]
     print(json.dumps(out[0] if len(out) == 1 else out, indent=2, default=str))
     return 1 if all(isinstance(v, Unpriceable) for v in vals) else 0
@@ -36,7 +48,6 @@ def _value(args: argparse.Namespace) -> int:
 
 def _backtest(args: argparse.Namespace) -> int:
     import time
-    from datetime import date
 
     from bondval.data.store import MarketStore
     from bondval.eval.backtest import BacktestConfig, run_backtest, train_serving
@@ -48,27 +59,30 @@ def _backtest(args: argparse.Namespace) -> int:
     cfg = BacktestConfig(illiquid_min_days=args.illiquid_min_days)
     if args.fast:
         cfg.fast, cfg.retrain_months, cfg.max_train_rows = True, 12, FAST_MAX_TRAIN_ROWS
-    if args.test_start:
-        cfg.test_start = date.fromisoformat(args.test_start)
-    if args.test_end:
-        cfg.test_end = date.fromisoformat(args.test_end)
+    cfg.test_start, cfg.test_end, cfg.test_months = args.test_start, args.test_end, args.test_months
     peer = PeerIndex.build(peer_inputs(store))
     keep: dict = {}
-    results = run_backtest(store, cfg, peer=peer, keep=keep)
+    try:
+        results = run_backtest(store, cfg, peer=peer, keep=keep)
+    except ValueError as e:  # e.g. an empty test window on data from another date range
+        print(f"bondval backtest: {e}", file=sys.stderr)
+        return 2
     out = Path(args.out)
     report = write_report(results, store, cfg, out)
     engine = train_serving(store, cfg, out / "artifacts", peer=peer, gbm=keep.get("gbm") if cfg.fast else None,
-                           aci_alpha=keep.get("aci_alpha") if cfg.aci else None)
+                           served_alphas=keep.get("served_alphas") if cfg.aci else None)
     h = json.loads((out / "headline.json").read_text(encoding="utf-8"))
     keys = ("test_prints", "cov50", "cov80", "cov90", "cov90_aci", "width90_median_bp", "mae_model_bp", "mae_last_spread_bp", "mae_last_price_yield_bp", "mae_model_price", "mae_last_price")
     print(json.dumps({k: h[k] for k in keys} | {"report": str(report), "seconds": round(time.time() - t0, 1)}, indent=2, default=str))
-    if args.value:  # value bonds with the freshly trained serving engine, in this process (same as `bondval value`)
-        from bondval.engine import to_jsonable
-
+    if args.value or args.demo:  # value bonds with the freshly trained serving engine, in this process (same as `bondval value`)
         from datetime import timedelta
 
-        as_of = date.fromisoformat(args.as_of) if args.as_of else store.last_date + timedelta(days=1)
-        vals = [engine.value(i, as_of, args.ticket) for i in args.value]
+        from bondval.demo import demo_isins
+        from bondval.engine import to_jsonable
+
+        as_of = args.as_of or store.last_date + timedelta(days=1)
+        isins = list(args.value or []) + demo_isins(store, as_of, args.demo or 0)
+        vals = [engine.value(i, as_of, args.ticket) for i in isins]
         print(json.dumps([to_jsonable(v) for v in vals], indent=2, default=str))
     return 0
 
@@ -117,7 +131,7 @@ def _parser() -> argparse.ArgumentParser:
 
     v = sub.add_parser("value", help="value one bond as of a date for a ticket size (JSON)")
     v.add_argument("isin", nargs="+")
-    v.add_argument("--as-of", required=True, help="YYYY-MM-DD; uses market data dated before this day")
+    v.add_argument("--as-of", required=True, type=iso_date, help="YYYY-MM-DD; uses market data dated before this day")
     v.add_argument("--ticket", type=float, required=True, help="ticket size in rupees lakh")
     v.add_argument("--data", required=True, help="processed store folder")
     v.add_argument("--artifacts", required=True, help="trained artifacts folder (from backtest)")
@@ -129,11 +143,15 @@ def _parser() -> argparse.ArgumentParser:
     mode = bt.add_mutually_exclusive_group()
     mode.add_argument("--fast", action="store_true", help="150 trees, retrain yearly, at most 150k (most recent) training rows")
     mode.add_argument("--full", action="store_true", help="400 trees, retrain quarterly, all rows (default)")
-    bt.add_argument("--test-start", default=None)
-    bt.add_argument("--test-end", default=None)
+    win = bt.add_mutually_exclusive_group()
+    win.add_argument("--test-start", type=iso_date, default=None, help="first test day (YYYY-MM-DD)")
+    win.add_argument("--test-months", type=int, default=None, help="test on the last N calendar months of the data (any date range)")
+    bt.add_argument("--test-end", type=iso_date, default=None)
     bt.add_argument("--illiquid-min-days", type=int, default=7)
     bt.add_argument("--value", nargs="+", metavar="ISIN", help="after training, value these bonds with the serving artifacts (JSON)")
-    bt.add_argument("--as-of", default=None, help="YYYY-MM-DD for --value (default: the day after the last trade)")
+    bt.add_argument("--demo", type=int, default=0, metavar="N",
+                    help="also value N quiet bonds picked from the data (idle 7-30, 30-180, 180-730 days)")
+    bt.add_argument("--as-of", type=iso_date, default=None, help="YYYY-MM-DD for --value/--demo (default: the day after the last trade)")
     bt.add_argument("--ticket", type=float, default=5.0, help="ticket size in rupees lakh for --value")
     bt.set_defaults(func=_backtest)
 

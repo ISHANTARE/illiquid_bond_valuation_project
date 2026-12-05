@@ -1,6 +1,7 @@
 from datetime import date, timedelta
 
 import numpy as np
+import pandas as pd
 import pytest
 
 from bondval.core.pricing import clean_price
@@ -45,8 +46,16 @@ def test_valuation_fields_and_invariants(engine):
     assert len(v.top_drivers) == 5 and len(v.comparables) == 1
 
 
-def test_matured(engine):
-    assert engine.value("INE003C07011", date(2026, 12, 31), 5.0) == Unpriceable("matured")
+def test_matured(engine, tiny_store):
+    # a bond that matures inside the data window is refused after its maturity, and dates past the data are out of range
+    from bondval.data.store import MarketStore
+
+    bonds = tiny_store.bonds.copy()
+    bonds.loc["INE003C07011", "maturity"] = bonds.loc["INE003C07011", "maturity_date"] = pd.Timestamp("2025-05-30")
+    store = MarketStore(tiny_store.prints, bonds, tiny_store.ratings, tiny_store.curves, tiny_store.dq)
+    e = Engine(store, engine.peer, engine.gbm, engine.cqr)
+    assert e.value("INE003C07011", date(2025, 6, 11), 5.0) == Unpriceable("matured")
+    assert engine.value("INE003C07011", date(2026, 12, 31), 5.0) == Unpriceable("as_of_out_of_range")
 
 
 def test_unknown_isin(engine):
@@ -62,7 +71,7 @@ def test_out_of_scope_floating(tiny_store, engine):
         tiny_store.bonds.loc["INE002B07029", "description"] = "TINY 10.8 NCD"
 
 
-@pytest.mark.parametrize("ticket", [0.0, -1.0, float("nan"), float("inf")])
+@pytest.mark.parametrize("ticket", [0.0, -1.0, float("nan"), float("inf"), 1e12, 1e-300])  # ticket in rupees lakh: Rs 100 to Rs 10,000 crore
 def test_invalid_ticket(engine, ticket):
     assert engine.value("INE001A07011", AS_OF, ticket) == Unpriceable("invalid_ticket")
 
@@ -160,23 +169,35 @@ def test_value_batch_equals_scalar(engine, tiny_store):
         assert r.anchor_kind == v.anchor.kind
 
 
-def test_served_aci_alpha_changes_the_90_band(engine):
+def test_served_alphas_change_every_band(engine):
     base = engine.value("INE001A07011", AS_OF, 5.0)
     try:
-        engine.aci_alpha = 0.02
+        engine.served_alphas = {0.90: 0.02, 0.80: 0.05, 0.50: 0.2}
         wide = engine.value("INE001A07011", AS_OF, 5.0)
     finally:
-        engine.aci_alpha = None
-    assert wide.quantiles["yield"][0.95] - wide.quantiles["yield"][0.05] > base.quantiles["yield"][0.95] - base.quantiles["yield"][0.05]
+        engine.served_alphas = None
+    for lo, hi in ((0.05, 0.95), (0.10, 0.90), (0.25, 0.75)):
+        assert wide.quantiles["yield"][hi] - wide.quantiles["yield"][lo] > base.quantiles["yield"][hi] - base.quantiles["yield"][lo]
 
 
-def test_aci_alpha_persists_with_artifacts(engine, tiny_store, tmp_path):
-    engine.aci_alpha = 0.07
+def test_served_alphas_persist_with_artifacts(engine, tiny_store, tmp_path):
+    engine.served_alphas = {0.90: 0.07, 0.80: 0.15, 0.50: 0.45}
     try:
         engine.save(tmp_path / "a")
-        assert Engine.from_artifacts(tmp_path / "a", tiny_store).aci_alpha == 0.07
+        assert Engine.from_artifacts(tmp_path / "a", tiny_store).served_alphas == {0.90: 0.07, 0.80: 0.15, 0.50: 0.45}
     finally:
-        engine.aci_alpha = None
+        engine.served_alphas = None
+
+
+def test_legacy_artifacts_with_one_aci_alpha_still_load(engine, tiny_store, tmp_path):
+    import json
+
+    engine.save(tmp_path / "a")
+    meta = json.loads((tmp_path / "a" / "meta.json").read_text(encoding="utf-8"))
+    meta.pop("served_alphas", None)
+    meta["aci_alpha"] = 0.08
+    (tmp_path / "a" / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
+    assert Engine.from_artifacts(tmp_path / "a", tiny_store).served_alphas == {0.90: 0.08}
 
 
 def test_flags_price_when_latest_print_did_not_fit_conventions(engine, tiny_store):
@@ -240,3 +261,78 @@ def test_value_history_equals_daily_scalar_valuations(engine):
         assert r.spread_bp == pytest.approx(v.spread_bp, abs=1e-9) and r.clean_price == pytest.approx(v.clean_price, abs=1e-8)
         for a_, col in zip(QUANTILES, ("price_q05", "price_q10", "price_q25", "price_q50", "price_q75", "price_q90", "price_q95")):
             assert getattr(r, col) == pytest.approx(v.quantiles["price"][a_], abs=1e-8)
+
+
+@pytest.mark.parametrize("d", [date(9999, 12, 31), date(1, 1, 1), date(9999, 12, 30)])
+def test_extreme_dates_are_typed_refusals(engine, d):
+    v = engine.value("INE001A07011", d, 5)
+    assert isinstance(v, Unpriceable) and v.reason == "as_of_out_of_range"
+
+
+@pytest.mark.parametrize("ctype,expected", [("Compounding", lambda c, t: 100 * (1 + c) ** t), ("Simple", lambda c, t: 100 * (1 + c * t))])
+def test_untraded_pay_at_maturity_bond_keeps_its_coupon(engine, tiny_store, ctype, expected):
+    # NSDL "On Maturity" bonds (frequency 0) with a coupon pay the accumulated interest at maturity; the fallback used
+    # to repay only 100 and dropped the coupon (Sri Chamundeswari 10.50% CUM priced near 93 instead of ~125)
+    from bondval.data.store import MarketStore
+
+    isin = "INE004D07011"  # reference data only, never traded
+    bonds = tiny_store.bonds.copy()
+    bonds["coupon_type"] = None
+    bonds.loc[isin, ["nsdl_frequency", "coupon_pct", "coupon_type"]] = [0, 10.0, ctype]
+    store = MarketStore(tiny_store.prints, bonds, tiny_store.ratings, tiny_store.curves, tiny_store.dq)
+    e = Engine(store, engine.peer, engine.gbm, engine.cqr)
+    t = e.terms(isin)
+    years = (bonds.loc[isin, "maturity_date"] - bonds.loc[isin, "allotment_date"]).days / 365.0
+    assert t.frequency == 0 and t.redemption == pytest.approx(expected(0.10, years), rel=1e-9)
+
+
+def test_untraded_pay_at_maturity_bond_without_coupon_type_is_refused(engine, tiny_store):
+    from bondval.data.store import MarketStore
+
+    isin = "INE004D07011"
+    bonds = tiny_store.bonds.copy()
+    bonds.loc[isin, ["nsdl_frequency", "coupon_pct"]] = [0, 10.0]
+    store = MarketStore(tiny_store.prints, bonds, tiny_store.ratings, tiny_store.curves, tiny_store.dq)
+    e = Engine(store, engine.peer, engine.gbm, engine.cqr)
+    assert e.value(isin, AS_OF, 5.0) == Unpriceable("unreconciled_conventions")
+
+
+def _engine_with(engine, tiny_store, isin, **cols):
+    from bondval.data.store import MarketStore
+
+    bonds = tiny_store.bonds.copy()
+    for k, v in cols.items():
+        bonds.loc[isin, k] = v
+    return Engine(MarketStore(tiny_store.prints, bonds, tiny_store.ratings, tiny_store.curves, tiny_store.dq), engine.peer, engine.gbm, engine.cqr)
+
+
+def test_isin_missing_from_nsdl_and_not_traded_for_long_is_refused(engine, tiny_store, monkeypatch):
+    # Real case: HDFC Ltd's INE001A07TP5 became HDFC Bank's INE040A08773 in July 2023; the old ISIN kept being priced
+    import bondval.engine as eng_mod
+
+    monkeypatch.setattr(eng_mod, "INACTIVE_AFTER_DAYS", 0)  # the tiny store spans months, not years
+    gone = _engine_with(engine, tiny_store, "INE001A07029", status=None)
+    assert gone.value("INE001A07029", AS_OF, 5.0) == Unpriceable("inactive_isin")
+    assert gone.value_batch(["INE001A07029"], AS_OF, 5.0)["status"].iloc[0] == "inactive_isin"
+    assert isinstance(engine.value("INE001A07029", AS_OF, 5.0), Valuation)  # NSDL lists it as active: priced
+
+
+def test_meaninglessly_wide_ranges_are_refused(engine, monkeypatch):
+    import bondval.engine as eng_mod
+
+    monkeypatch.setattr(eng_mod, "MAX_RANGE_BP", 1.0)
+    assert engine.value("INE001A07011", AS_OF, 5.0) == Unpriceable("range_too_wide")
+    assert engine.value_batch(["INE001A07011"], AS_OF, 5.0)["status"].iloc[0] == "range_too_wide"
+
+
+def test_valuations_inside_the_fitted_period_are_flagged_in_sample(engine, tiny_store, tmp_path):
+    # the served model is calibrated on trades up to the end of the data: valuing a past date with it is not a
+    # forecast (on real 2025 prints its 90% range covered 95.8% vs 90.6% walk-forward), so it must say so
+    try:
+        engine.fitted_through = AS_OF
+        assert "in_sample_model" in engine.value("INE001A07011", AS_OF, 5.0).flags
+        assert "in_sample_model" not in engine.value("INE001A07011", AS_OF + timedelta(days=1), 5.0).flags
+        engine.save(tmp_path / "a")
+        assert Engine.from_artifacts(tmp_path / "a", tiny_store).fitted_through == AS_OF
+    finally:
+        engine.fitted_through = None

@@ -119,3 +119,43 @@ def test_save_load_roundtrip(tmp_path):
     b, fb = m2.apply(q[:100], g.iloc[:100])
     np.testing.assert_array_equal(a, b)
     assert fa == fb
+
+
+def test_ticket_bucket_gets_its_own_coverage():
+    # Retail prints are noisier than institutional ones for the same rating and staleness. Without the ticket bucket in
+    # the Mondrian key the pooled interval under-covers retail (seen on real data: 0.875 retail vs 0.894 institutional).
+    # Enough data that every rating x staleness x ticket group has MIN_GROUP calibration points, where the per-group
+    # guarantee holds; thin groups fall back to pooled ones (covered by the flag assertions and the real backtest).
+    rng = np.random.default_rng(5)
+    n = 200000
+    q, r, g = _toy(n, seed=7)
+    tb = rng.choice(["retail", "mid", "inst"], n, p=[0.2, 0.3, 0.5])
+    r = r * np.where(tb == "retail", 3.0, 1.0)
+    g = g.assign(ticket_bucket=tb)
+    cal, test = slice(0, n // 2), slice(n // 2, n)
+    m = MondrianCQR()
+    m.fit(q[cal], r[cal], g.iloc[cal])
+    qa, flags = m.apply(q[test], g.iloc[test])
+    cov = _covered(qa, r[test], 0.9)
+    for b in ("retail", "mid", "inst"):
+        assert abs(cov[tb[test] == b].mean() - 0.90) < 0.015, b
+    assert {f for f in flags} <= {"cqr:group+ticket", "cqr:staleness+ticket", "cqr:group", "cqr:staleness", "cqr:rating", "cqr:global"}
+    assert sum(f.endswith("+ticket") for f in flags) > 0.9 * len(flags)
+
+
+def test_groups_without_ticket_bucket_still_work():
+    q, r, g = _toy(20000, seed=1)  # e.g. artifacts saved before the ticket bucket existed
+    m = MondrianCQR()
+    m.fit(q[:10000], r[:10000], g.iloc[:10000])
+    qa, flags = m.apply(q[10000:], g.iloc[10000:])
+    assert not any(f.endswith("+ticket") for f in flags)
+
+
+def test_served_alphas_never_narrow_below_nominal():
+    from bondval.model.conformal import served_alphas
+
+    paths = {0.90: [0.10] * 30 + [0.05] * 20, 0.80: [0.25] * 25, 0.50: []}
+    s = served_alphas(paths, trail=20)
+    assert s[0.90] == pytest.approx(0.05)  # recent misses: the online state wants a wider band, serve it
+    assert s[0.80] == pytest.approx(0.20)  # recent over-coverage: never serve narrower than the nominal band
+    assert s[0.50] == pytest.approx(0.50)  # no history yet: nominal

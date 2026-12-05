@@ -16,7 +16,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from fastapi import Body, FastAPI
+from fastapi import Body, FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse
 
 from fastapi.staticfiles import StaticFiles
@@ -62,14 +62,20 @@ def _parse_ticket(ticket) -> float | None:
         t = float(ticket)
     except (TypeError, ValueError):
         return None
-    return t if np.isfinite(t) and t > 0 else None
+    from bondval.engine import MAX_TICKET_LAKH, MIN_TICKET_LAKH
+
+    return t if np.isfinite(t) and MIN_TICKET_LAKH <= t <= MAX_TICKET_LAKH else None
 
 
 def _parse_date(s) -> date | None:
+    """A YYYY-MM-DD date in a sane range, else None (dates near date.min/max overflow any window arithmetic)."""
+    from bondval.cli import MAX_YEAR, MIN_YEAR
+
     try:
-        return date.fromisoformat(str(s))
+        d = date.fromisoformat(str(s))
     except (TypeError, ValueError):
         return None
+    return d if MIN_YEAR <= d.year <= MAX_YEAR else None
 
 
 def _err(status: int, msg: str) -> JSONResponse:
@@ -81,6 +87,15 @@ def create_app(engine: Engine, data_dir: Path | None = None, artifacts_dir: Path
     """``data_dir``/``artifacts_dir`` are where ``engine`` was loaded from (needed to reload it and to
     run jobs on the same data); ``root`` is the project folder jobs run in and reports are read from."""
     app = FastAPI(title="bondval", description="Illiquid Indian corporate bond valuation with calibrated uncertainty")
+
+    @app.middleware("http")
+    async def json_only_for_actions(request: Request, call_next):
+        """Jobs and reload change state: accept them only as JSON POSTs. A browser cannot send a cross-site JSON POST
+        without a CORS preflight (which this app never grants), so another web page cannot start jobs on this server."""
+        if request.method == "POST" and request.url.path.startswith(("/api/jobs/", "/api/reload")):
+            if not request.headers.get("content-type", "").split(";")[0].strip().lower() == "application/json":
+                return _err(415, "send this request as JSON (Content-Type: application/json)")
+        return await call_next(request)
     root = Path(root) if root else Path.cwd()
     state = {"engine": engine}
     runner = JobRunner(root / "reports" / "ui" / "logs", cwd=root)
@@ -142,7 +157,8 @@ def create_app(engine: Engine, data_dir: Path | None = None, artifacts_dir: Path
         p = p[(p["date"] >= start) & (p["date"] <= end)]
         prints = [{"date": r["date"].isoformat(), "price": _clean(r["price"]), "bucket": r["bucket"], "value_lakh": _clean(r["value_lakh"]),
                    "spread_bp": _clean(r["spread_bp"])} for _, r in p.iterrows()]
-        out = {"isin": isin, "ticket": ticket, "valuations": vals, "prints": prints}
+        out = {"isin": isin, "ticket": ticket, "valuations": vals, "prints": prints,
+               "fitted_through": None if e.fitted_through is None else str(e.fitted_through)}
         if len(history_cache) > 256:
             history_cache.clear()
         history_cache[key] = out
@@ -189,6 +205,8 @@ def create_app(engine: Engine, data_dir: Path | None = None, artifacts_dir: Path
         raw = payload.get("isins") or []
         if isinstance(raw, str):
             raw = re.split(r"[\s,;]+", raw)
+        if not isinstance(raw, list):
+            return _err(400, "isins must be a list of ISINs or a string of them")
         isins = list(dict.fromkeys(str(i).strip().upper() for i in raw if str(i).strip()))
         if not isins:
             return _err(400, "give at least one ISIN")

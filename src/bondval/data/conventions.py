@@ -5,7 +5,8 @@ that reproduces NSE's reported clean prices from NSE's reported yields. A trade 
 model price is within the yield's rounding: ``max(0.002, 1.05 * modified_duration * price *
 half_ulp)``, where half_ulp is half a unit in the last decimal of the yield NSE printed. Bonds
 paying only at maturity (zero coupon, cumulative interest) get their redemption amount solved
-from the trades. The reconciliation rate doubles as a check of the pricing core on real data.
+from the trades, but only when NSDL does not list a periodic coupon frequency for the bond. The
+reconciliation rate doubles as a check of the pricing core on real data.
 
 Tiers: "ok" = 90% of sampled trades within the yield-rounding tolerance; "approx" = 90% within
 0.10 per 100 face value (typically monthly retail NCDs whose real coupon dates, with broken
@@ -221,6 +222,9 @@ def infer_conventions(isin_trades: pd.DataFrame, ref: pd.Series | None) -> Infer
 
     best: tuple[tuple, int, int, int, float, BondTerms] | None = None
     for i, f in enumerate(order):
+        if f == 0 and nsdl_f is not None and nsdl_f > 0:
+            continue  # NSDL says coupons are paid periodically: a solved redemption (one free parameter) would fit the
+            # latest trades of a coupon bond by accident and misprice it by rupees (seen on 457 bonds, 419k trades)
         cands: list[BondTerms] = []
         for basis in BASES:
             if f == 0:

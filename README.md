@@ -7,7 +7,7 @@ For a bond, a date and a ticket size it returns:
 - a calibrated predictive range (5th to 95th percentile);
 - an explanation of how the price was built.
 
-A walk-forward backtest shows it beats simple desk baselines and that its 90% ranges cover about 90% of real trades.
+A walk-forward backtest shows it beats simple desk baselines and that the 90% ranges it serves cover 90.4% of real trades in yield terms (89.6% in ₹; 87.5% in ₹ for retail tickets). When the data can't support a meaningful range it refuses with a reason instead of guessing.
 
 Yubi Engineering Campus Challenge, **Problem 2: Illiquid Asset Valuation & Uncertainty Calibration**.
 The design write-up is in [SUBMISSION.md](SUBMISSION.md).
@@ -25,20 +25,26 @@ docker build -t bondval .
 docker run --rm bondval
 ```
 
-`make run` uses the committed processed store in `data/processed/`: all five years of NSE trades (Dec 2020 to Dec 2026), 337 k price points for 9,683 bonds, 18 MB. In one process it:
-- runs a fast walk-forward backtest over Sep–Dec 2026, trained on the most recent 150 k price points, and writes `reports/fast/report.md` with plots plus the serving artifacts;
-- values three demo bonds as of 4 Dec 2026 and prints JSON: LIC Housing 7.73% 2027, a Navi Finserv monthly-coupon retail NCD and Reliance 7.79% 2033.
+`make run` uses the committed processed store in `data/processed/`: all five years of NSE trades (Dec 2020 to Dec 2026), 336 k price points for 9,509 bonds, 18 MB. In one process it:
+- runs a fast walk-forward backtest over the data's last four months (Sep–Dec 2026 here), trained on the most recent 150 k price points, and writes `reports/fast/report.md` with plots plus the serving artifacts;
+- values three quiet bonds picked from the data as of the day after the last trade and prints JSON: the most traded bond idle 7–30 days, 30–180 days and 180–730 days (here Food Corporation of India 6.65% 2030, HDB Financial 8.40% 2033 and IndiGrid 7.32% 2031).
 
-It takes about 42 s natively on a 16-thread laptop. CI builds the Docker image from scratch and runs it against the 3-minute budget: 98 s in total (61 s build, 37 s run) on a GitHub runner. `make run DATA=data/sample` runs the same steps on the smaller committed sample (Jul 2025 to Dec 2026).
+Nothing in it depends on the shipped dates: the test window, the valuation date and the demo bonds all come from whatever store `DATA` points to. Value your own bonds with `make run DEMO="--value INE002A07809 INE115A07RE1"` (add `AS_OF=YYYY-MM-DD` for another date).
+
+It takes about 43 s natively on a 16-thread laptop. CI builds the Docker image from scratch and times build + run against the 3-minute budget on every push (113 s on the last run measured before the latest changes, which add little run time). `make run DATA=data/sample` runs the same steps on the smaller committed sample (Jul 2025 to Dec 2026).
 
 Without `make` (for example in Windows PowerShell), the same run is one command, and the UI is a second:
 
 ```
-uv run bondval backtest --data data/processed --fast --test-start 2026-09-01 --out reports/fast --value INE115A07RE1 INE342T07635 INE002A07809 --as-of 2026-12-04 --ticket 5
+uv run bondval backtest --data data/processed --fast --test-months 4 --out reports/fast --demo 3 --ticket 5
 uv run bondval serve --data data/processed --artifacts reports/fast/artifacts
 ```
 
-Then open http://127.0.0.1:8000.
+Then open http://127.0.0.1:8000. With Docker only, the UI is one command too (it runs the pipeline, then serves on port 8000 with jobs turned off):
+
+```
+docker run --rm -p 8000:8000 bondval sh -c "make run && uv run bondval serve --data data/processed --artifacts reports/fast/artifacts --host 0.0.0.0 --read-only"
+```
 
 Setup for local runs: [uv](https://docs.astral.sh/uv/) 0.10.9, then `uv sync` (Python 3.12, all versions pinned with hashes in `uv.lock`).
 
@@ -59,8 +65,8 @@ Other targets:
 
 | view | what it does |
 |---|---|
-| Value a bond | price, 90% range, yield and spread for one ISIN, ticket and date; a chart of the 60 days before that date (each day valued with only earlier data) over the real trades, coloured by ticket size; how the price was built, the trades behind it and plain-language warnings |
-| Many bonds | paste ISINs or fill the list with every bond traded in the last 7/30/90/365 days, value them all in one vectorised pass (the whole 9,684-bond universe in about 7 s), sort, and download a CSV |
+| Value a bond | price, 90% range, yield and spread for one ISIN, ticket and date; a chart of the 60 days before that date (each day valued with the market data before it) over the real trades, coloured by ticket size; how the price was built, the trades behind it and plain-language warnings. Past dates that the served model was fitted on are flagged: there it is looking back, not forecasting, and the Backtests view has the honest out-of-sample record |
+| Many bonds | paste ISINs or fill the list with every bond traded in the last 7/30/90/365 days, value them all in one vectorised pass (the whole ~9,500-bond universe in a few seconds), sort, and download a CSV |
 | Backtests | read the published, local and demo backtest reports (tables and plots), or run a new fast or full backtest for any test window as a background job and read its report when it finishes |
 | Speed | the published benchmarks, or a quick benchmark run on this machine |
 | Data | where the numbers come from: trade counts at every cleaning step, how many bonds' coupon schedules match NSE, curve coverage; rebuild the store from raw files (when `data/raw/` is present) and reload it without restarting |
@@ -70,17 +76,21 @@ Jobs (backtest, benchmark, rebuild, checks) run one at a time as fixed `bondval`
 
 ## Results (full walk-forward run, 2021-12 → 2026-12)
 
-The test set is 80,733 prints of 9,037 bonds that had not traded for ≥ 7 days. Each print is valued at the start of its day using only earlier data. Bracketed figures are 95% intervals.
+The test set is 80,481 prints of 8,866 bonds that had not traded for ≥ 7 days. Each print is valued at the start of its day using only earlier data. Coverage is scored on exactly the ranges the service would have served that day: conformal ranges calibrated per rating × staleness × ticket size, with each band's miscoverage frozen for the month from the adaptive (ACI) path before it and never narrower than plain CQR. Bracketed figures are 95% intervals.
 
 | | value |
 |---|---|
-| 90% range coverage | 0.892 [0.890, 0.894] (day-clustered bootstrap [0.888, 0.896]); with ACI 0.899 |
-| 80% / 50% coverage | 0.792 / 0.495 |
-| 90% coverage of the ₹ range | 0.908 where our inferred conventions reproduce NSE's price–yield pair (80% of prints); 0.883 overall |
-| MAE in bp of yield, on the 72,703 prints where every baseline exists | **25.69** vs last spread 27.87, peer median 69.08, last price 90.34 |
-| paired gain vs last spread | −2.18 bp [−2.35, −2.01]; the model is closer on 55% of prints |
-| MAE in bp, all test prints (incl. never-traded bonds) | 33.01 (median 12.70) |
-| MAE in ₹ per ₹100 | **0.794** vs last price 0.823 |
+| 90% range coverage | **0.904** [0.902, 0.906] (day-clustered bootstrap [0.900, 0.908]); plain CQR without the adjustment 0.893 |
+| 80% / 50% coverage | 0.810 / 0.532 (the served bands are never narrower than nominal, so the 50% band over-covers) |
+| 90% coverage by ticket size (yield) | institutional 0.904, mid 0.908, retail 0.900; every year 2021–26 between 0.894 and 0.913 |
+| 90% coverage of the ₹ range | 0.919 where our inferred conventions reproduce NSE's price–yield pair (80% of prints); 0.896 overall; 0.875 for retail tickets |
+| refused as too wide | 3.1% of test prints would get a 90% range wider than 500 bp: the service refuses those (`range_too_wide`); coverage on the rest 0.905 |
+| MAE in bp of yield, on the 72,633 prints where every baseline exists | **25.65** vs last spread 27.86, peer median 69.06, last price 89.37 |
+| paired gain vs last spread | −2.22 bp [−2.38, −2.05]; the model is closer on 55% of prints |
+| MAE in bp, all test prints (incl. never-traded bonds) | 32.11 (median 12.61) |
+| MAE in ₹ per ₹100 | **0.774** vs last price 0.823; but where our conventions don't fit NSE's prices the last traded price wins (see the report's rupee table) |
+
+`make run`'s fast backtest (Sep–Dec 2026, yearly retraining on 150 k rows) prints the same served-coverage figures for its window: 0.496 / 0.792 / 0.887 for the 50 / 80 / 90% bands. On a store built from Jan–Sep 2023 files alone the model does not beat last spread (19.9 vs 19.4 bp): with nine months of data there is too little to train on.
 
 Where to read more:
 - [docs/results/full/report.md](docs/results/full/report.md): the full report, with per-year, per-rating-source, staleness, ticket and Mondrian-group breakdowns and the rating-leakage audit.
@@ -88,7 +98,12 @@ Where to read more:
 - [docs/results/sensitivity.md](docs/results/sensitivity.md): sensitivity to the anchor's tuning constant.
 - [docs/benchmarks.md](docs/benchmarks.md): speed.
 
-Known limits are stated in [SUBMISSION.md](SUBMISSION.md) §4 and §7. Conventions are inferred from each bond's latest trades, 7% of trades with unreconcilable conventions are excluded (bonds whose schedule fits NSE only within ₹0.50 are priced with a wider, flagged ₹ range), and older ratings partly come from today's NSDL snapshot.
+Known limits (also in [SUBMISSION.md](SUBMISSION.md) §4 and §7):
+- Conventions are inferred from each bond's latest trades; 8% of trades with unreconcilable conventions are excluded. Where a bond's schedule doesn't reproduce NSE's latest price (20% of test prints), ₹ figures are flagged and less accurate than the last traded price, and the ₹ range covers about 0.77.
+- Bonds that repay principal in instalments are priced as if repaid at maturity, and the 15-day record date before a coupon (when bonds trade ex-interest) is not modelled.
+- Older ratings partly come from today's NSDL snapshot (audited per year in the report).
+- 2021–26 is both the test period and where the design was developed: the peer-move constant τ, the 3-month calibration window and the fallback order were chosen on it ([sensitivity](docs/results/sensitivity.md)). On its own the peer move barely changes the anchor's accuracy.
+- The served model is calibrated on trades up to the end of the data, so valuations of past dates are look-backs, not forecasts; they are flagged `in_sample_model`.
 
 ## How it works
 
@@ -104,20 +119,22 @@ value(isin, as_of=d, ticket) ── reads only data dated before d (MarketStore.
   1. anchor      bond's last trade spread, moved by a damped peer-group move
                  (else the issuer's other bonds, else the rating x tenor peer level)
   2. correction  LightGBM predicts realised - anchor (point + 7 quantile models)
-  3. range       Mondrian conformal calibration by rating x staleness (+ adaptive alpha)
+  3. range       Mondrian conformal calibration by rating x staleness x ticket size, each band's
+                 miscoverage frozen monthly from the adaptive (ACI) path, never narrower than plain CQR
   4. price       spread + FBIL curve = yield → exact clean price with the bond's own conventions
-  → Valuation (price, quantiles, explanation) or Unpriceable(reason)
+  → Valuation (price, quantiles, explanation, flags) or Unpriceable(reason): unknown/inactive ISIN, matured,
+    date out of range, unreconciled conventions, no curve, no comparable data, range wider than 500 bp
 ```
 
 Code map: `src/bondval/`
 - `core/`: day counts, schedules, price/yield, Numba kernels, curves.
 - `data/`: ingest, clean, conventions, prints, store.
 - `model/`: peer index, anchor, features, GBM, conformal.
-- `engine.py`, `eval/` (backtest, metrics, report), `api/` (FastAPI + UI), `bench.py`, `cli.py`.
+- `engine.py`, `eval/` (backtest, metrics, report), `api/` (FastAPI + UI), `demo.py` (picks quiet demo bonds from the data), `bench.py`, `cli.py`.
 
 ## Running on other data (out-of-sample)
 
-`bondval build` accepts any folder of files in these public formats, so evaluators can supply a different date range. With no flags it reads the layout below (`data/raw/nse`, `data/raw/fbil`, `data/raw/nsdl`, `data/raw/crd`):
+`bondval build` accepts any folder of files in these public formats, so evaluators can supply a different date range, and `make run DATA=<that store>` then works unchanged (the test window is the store's last four months; `--test-months N` or `--test-start` change it, and an empty window is a clear error, not a crash). Checked on a store built from Jan–Sep 2023 files only, without CF-CRD files: build 34 s, run 12 s. With no flags `build` reads the layout below (`data/raw/nse`, `data/raw/fbil`, `data/raw/nsdl`, `data/raw/crd`):
 
 - `--nse DIR`: NSE CBRICS trade-report CSVs (`bricsonline.nseindia.com`). The standard 18-column header is: Seller Deal Type, Buyer Deal Type, ISIN, Listed / Unlisted Security, Issuer Name, Coupon, Issue Description, Price, Yield, Yield Type, Outside Yield Range, Put/Call Date, Trade Value in Rs. Lacs, Trade Date & Time, Settlement Date, Reported trade/Trade executed on RFQ platform, Remarks, Settlement Status. BOM, CRLF, blank lines, overlapping files and an unquoted comma in the description are handled.
 - `--fbil DIR`: FBIL daily files named `fbil_gsec_YYYY-MM-DD.xlsx` or `.xls` (`tools/fetch_fbil.py` downloads them).
@@ -126,7 +143,7 @@ Code map: `src/bondval/`
 
 ```
 uv run bondval build --nse data/raw/nse --fbil data/raw/fbil --nsdl data/raw/nsdl --crd "data/raw/crd/CF-CRD-*.csv" --out data/processed
-uv run bondval backtest --data data/processed --fast --out reports/fast --value INE115A07RE1 --as-of 2026-12-04 --ticket 5
+uv run bondval backtest --data data/processed --fast --test-months 4 --out reports/fast --demo 3 --ticket 5
 ```
 
 ## CLI
@@ -134,7 +151,7 @@ uv run bondval backtest --data data/processed --fast --out reports/fast --value 
 | command | purpose |
 |---|---|
 | `bondval build --nse --fbil --nsdl --crd --out` | raw files → processed store + data-quality report |
-| `bondval backtest --data --out [--fast\|--full] [--test-start --test-end] [--value ISIN... --as-of --ticket]` | walk-forward backtest, report, serving artifacts; optionally value bonds with the new artifacts |
+| `bondval backtest --data --out [--fast\|--full] [--test-start \| --test-months N] [--test-end] [--value ISIN...] [--demo N] [--as-of --ticket]` | walk-forward backtest, report, serving artifacts; optionally value given bonds and/or N quiet bonds picked from the data |
 | `bondval report --results --data` | regenerate a report from a saved backtest |
 | `bondval value ISIN... --as-of --ticket --data --artifacts` | JSON valuation(s) or typed refusal |
 | `bondval bench --data --artifacts` | benchmarks |

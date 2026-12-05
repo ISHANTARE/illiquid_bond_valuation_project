@@ -1,6 +1,7 @@
 {
   "test_start": null,
   "test_end": null,
+  "test_months": null,
   "retrain_months": 3,
   "calib_months": 3,
   "illiquid_min_days": 7,

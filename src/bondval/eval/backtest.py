@@ -5,7 +5,12 @@ trained only on prints dated before M - calib_months; Mondrian CQR is fitted on 
 prints in [M - calib_months, M); the test set is every print in M of a bond that had not traded
 for ``illiquid_min_days`` (or never). Features for every print are computed once, each from data
 strictly before its own date, which is equivalent to recomputing them inside each fold.
-ACI runs sequentially across test days for the 90% band.
+
+Three interval policies are scored on every test print: plain CQR (``covered_*_cqr``), online ACI
+run day by day for each band (``covered_*_aci``, a diagnostic: its long-run coverage is close to
+guaranteed by the update rule itself), and the policy that is actually served (``covered_*`` and the
+quantile columns): CQR with each band's miscoverage frozen for the month at ``served_alphas`` of the
+ACI path before the month. Serving uses the same rule on the path at the end of the data.
 """
 
 from __future__ import annotations
@@ -26,7 +31,7 @@ from bondval.data.store import MarketStore
 from bondval.engine import asof_curve_rates, cqr_groups
 from bondval.eval.baselines import last_daily
 from bondval.model.anchor import compute_anchors
-from bondval.model.conformal import LEVELS, AdaptiveAlpha, MondrianCQR
+from bondval.model.conformal import LEVELS, AdaptiveAlpha, MondrianCQR, served_alphas
 from bondval.model.features import add_ratings, build_features, queries_from_prints
 from bondval.model.gbm import QUANTILES, GbmBundle
 from bondval.model.peer import PeerIndex, peer_inputs, tenor_buckets
@@ -36,6 +41,7 @@ from bondval.model.peer import PeerIndex, peer_inputs, tenor_buckets
 class BacktestConfig:
     test_start: date | None = None  # None: first month after a warm-up of min(12, half the data span) months
     test_end: date | None = None  # None: the last print date
+    test_months: int | None = None  # instead of test_start: the last N calendar months of the data (works on any date range)
     retrain_months: int = 3
     calib_months: int = 3
     illiquid_min_days: int = 7
@@ -56,7 +62,12 @@ def resolve_window(store: MarketStore, cfg: BacktestConfig) -> tuple[date, date]
     """Test window: explicit dates, else derived from the data so any date range works out of the box."""
     first = date(store.first_date.year, store.first_date.month, 1)
     span = (store.last_date.year - first.year) * 12 + store.last_date.month - first.month + 1
-    start = cfg.test_start or add_months(first, min(12, span // 2))
+    if cfg.test_start:
+        start = cfg.test_start
+    elif cfg.test_months:
+        start = add_months(date(store.last_date.year, store.last_date.month, 1), -(cfg.test_months - 1))
+    else:
+        start = add_months(first, min(12, span // 2))
     return start, cfg.test_end or store.last_date
 
 
@@ -103,7 +114,8 @@ def run_backtest(store: MarketStore, cfg: BacktestConfig, peer: PeerIndex | None
     terms = _terms_table(store)
     illiquid = (info["staleness_days"].isna() | (info["staleness_days"] >= cfg.illiquid_min_days)).to_numpy()
 
-    aci = AdaptiveAlpha(0.90)
+    acis = {lvl: AdaptiveAlpha(lvl) for lvl in LEVELS}
+    paths: dict[float, list[float]] = {lvl: [] for lvl in LEVELS}  # end-of-day online alpha per band
     gbm: GbmBundle | None = None
     folds, parts = [], []
     max_train_date = None
@@ -129,37 +141,44 @@ def run_backtest(store: MarketStore, cfg: BacktestConfig, peer: PeerIndex | None
         cqr.fit(gbm.predict_quantiles(X.iloc[cal]), y[cal], groups.iloc[cal])
         Xt = X.iloc[test]
         q_raw = gbm.predict_quantiles(Xt)
-        qa, flags = cqr.apply(q_raw, groups.iloc[test])
+        served = served_alphas(paths)  # frozen for the month, from the ACI path before it
+        qa, flags = cqr.apply(q_raw, groups.iloc[test], alphas=served)
+        q_cqr, _ = cqr.apply(q_raw, groups.iloc[test])
         point = gbm.predict_point(Xt)
-
-        # ACI, sequential over test days (90% band)
-        cov_aci = np.zeros(len(test), dtype=bool)
         anchor_t = a["anchor_bp"].to_numpy()[test]
         actual_t = info["actual_spread_bp"].to_numpy()[test]
+        cov_cqr = {lvl: (anchor_t + q_cqr[:, lo] <= actual_t) & (actual_t <= anchor_t + q_cqr[:, hi]) for lvl, (lo, hi) in LEVELS.items()}
+
+        # online ACI, sequential over test days, one state per band; alpha for day d is set before d's outcomes
+        cov_aci = {lvl: np.zeros(len(test), dtype=bool) for lvl in LEVELS}
         for d in np.unique(ords[test]):
             m = np.flatnonzero(ords[test] == d)
-            qd, _ = cqr.apply(q_raw[m], groups.iloc[test[m]], alphas={0.90: aci.alpha})
-            lo, hi = anchor_t[m] + qd[:, LEVELS[0.90][0]], anchor_t[m] + qd[:, LEVELS[0.90][1]]
-            c = (lo <= actual_t[m]) & (actual_t[m] <= hi)
-            cov_aci[m] = c
-            for ci in c:
-                aci.update(bool(ci))
+            qd, _ = cqr.apply(q_raw[m], groups.iloc[test[m]], alphas={lvl: acis[lvl].alpha for lvl in LEVELS})
+            for lvl, (lo, hi) in LEVELS.items():
+                c = (anchor_t[m] + qd[:, lo] <= actual_t[m]) & (actual_t[m] <= anchor_t[m] + qd[:, hi])
+                cov_aci[lvl][m] = c
+                for ci in c:
+                    acis[lvl].update(bool(ci))
+                paths[lvl].append(acis[lvl].alpha)
 
         folds.append({"test_month": M, "train_end": calib_start, "calib_start": calib_start, "calib_end": M, "retrained": retrained,
                       "max_train_date": max_train_date, "max_calib_date": dates[cal].max(), "n_train_rows": int(len(tr)) if retrained else None,
-                      "n_calib": int(len(cal)), "n_test": int(len(test))})
-        parts.append(_fold_frame(store, test, q, a, info, groups, anchor_t, point, qa, flags, cov_aci, terms, M))
+                      "n_calib": int(len(cal)), "n_test": int(len(test)), "served_alphas": {str(k): v for k, v in served.items()}})
+        parts.append(_fold_frame(store, test, q, a, info, groups, anchor_t, point, qa, flags, cov_aci, cov_cqr, terms, M))
 
     if keep is not None and gbm is not None:
         keep["gbm"] = gbm
-        keep["aci_alpha"] = aci.alpha
-    res = pd.concat(parts, ignore_index=True) if parts else pd.DataFrame()
+        keep["served_alphas"] = served_alphas(paths)
+    if not parts:
+        raise ValueError(f"no test prints between {test_start} and {test_end} (data covers {store.first_date} to {store.last_date}): "
+                         "choose a test window inside the data, with at least one month of earlier prints for calibration")
+    res = pd.concat(parts, ignore_index=True)
     res.attrs["folds"] = folds
     res.attrs["config"] = asdict(cfg)
     return res
 
 
-def _fold_frame(store, test, q, a, info, groups, anchor_t, point, qa, flags, cov_aci, terms, M) -> pd.DataFrame:
+def _fold_frame(store, test, q, a, info, groups, anchor_t, point, qa, flags, cov_aci, cov_cqr, terms, M) -> pd.DataFrame:
     p = store.prints.iloc[test]
     inf = info.iloc[test]
     curve = inf["curve_asof"].to_numpy()
@@ -185,7 +204,9 @@ def _fold_frame(store, test, q, a, info, groups, anchor_t, point, qa, flags, cov
         df[f"q_spread_{al:.2f}"] = spread_q[:, j]
     for lvl, (lo, hi) in LEVELS.items():
         df[f"covered_{int(round(lvl * 100))}"] = (spread_q[:, lo] <= actual) & (actual <= spread_q[:, hi])
-    df["covered_90_aci"] = cov_aci
+    for lvl in LEVELS:
+        df[f"covered_{int(round(lvl * 100))}_aci"] = cov_aci[lvl]
+        df[f"covered_{int(round(lvl * 100))}_cqr"] = cov_cqr[lvl]
 
     # prices: model, quantiles (mirrored), and baselines in both price and yield terms; cash flows are
     # packed once per row and every yield vector is priced with the Numba kernels used for serving
@@ -211,7 +232,7 @@ def _fold_frame(store, test, q, a, info, groups, anchor_t, point, qa, flags, cov
 
 
 def train_serving(store: MarketStore, cfg: BacktestConfig, out_dir, peer: PeerIndex | None = None, gbm: GbmBundle | None = None,
-                  aci_alpha: float | None = None):
+                  served_alphas: dict[float, float] | None = None):
     """Serving artifacts: GBM on all prints before the last calibration window, CQR on that window
     (the most recent ``calib_months`` of data). Saved for ``value``, ``bench`` and ``serve``.
     With ``gbm`` given (fast mode), that model is reused and only the CQR is refitted on the latest
@@ -233,6 +254,7 @@ def train_serving(store: MarketStore, cfg: BacktestConfig, out_dir, peer: PeerIn
         cqr = MondrianCQR()
         cqr.fit(gbm.predict_quantiles(Xc), yc, cqr_groups(qc, ac))
     engine = Engine(store, peer, gbm, cqr)
-    engine.aci_alpha = aci_alpha  # the walk-forward ACI state at the end of the backtest
+    engine.served_alphas = served_alphas  # per band, from the walk-forward ACI path at the end of the backtest
+    engine.fitted_through = store.last_date  # the CQR (and ACI path) saw trades up to here
     engine.save(out_dir)
     return engine

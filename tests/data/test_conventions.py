@@ -166,3 +166,28 @@ def test_price_quantiles_widened_by_conversion_tolerance():
     assert w[0] == pytest.approx(97.5) and w[-1] == pytest.approx(101.5) and w[3] == 99.5  # 90% band +-0.50, median kept
     assert 0 < p[2] - w[2] < 0.5 and np.all(np.diff(w) > 0)  # inner quantiles move less, order kept
     assert widen_price_quantiles(levels, p, "approx")[0] == pytest.approx(97.9)
+
+
+def test_no_zero_coupon_fit_when_nsdl_says_the_bond_pays_periodically():
+    # Real case: Muthoot MCRED 9.3% monthly NCD (INE101Q07CB5) was stored as a zero-coupon bond redeeming at 128.46,
+    # because a solved redemption has a free parameter and the latest trades span a day. A monthly bond whose
+    # unpublished schedule leaves a small consistent residual must stay monthly (approx), never become a zero.
+    true = BondTerms("INE101Q07CB5", 0.093, 12, date(2028, 6, 30))
+    rows = []
+    for k, y in enumerate([9.80, 9.81, 9.79, 9.80, 9.82, 9.80, 9.81, 9.79]):
+        s = date(2026, 3, 2 + k % 2)
+        rows.append((s, round(clean_price(true, s, y / 100) + 0.05, 4), f"{y:.2f}", "YTM", None))
+    tr = _trades("INE101Q07CB5", "MUTHOOT MCRED LIMITED SR 9.3 NCD 30JU28 FVRS1000", 9.3, rows)
+    inf = infer_conventions(tr, _ref("INE101Q07CB5", "2028-06-30", 12, 9.3))
+    assert inf.terms.frequency == 12 and inf.terms.coupon == pytest.approx(0.093)
+    assert inf.status == "approx"
+
+
+def test_cumulative_bond_still_fits_as_pay_at_maturity():
+    # NSDL frequency 0 with a coupon = cumulative interest paid at maturity: the solved-redemption candidate stays
+    true = BondTerms("INE03K307157", 0.0, 0, date(2027, 10, 28), redemption=128.0)
+    rows = [(date(2026, 1, 5 + k), round(clean_price(true, date(2026, 1, 5 + k), y / 100), 4), f"{y:.2f}", "YTM", None)
+            for k, y in enumerate([11.6, 11.7, 11.65, 11.8, 11.75])]
+    tr = _trades("INE03K307157", "SATIN FINSERV LIMITED 11.75 NCD 28OT27 FVRS10000", 11.75, rows)
+    inf = infer_conventions(tr, _ref("INE03K307157", "2027-10-28", 0, 11.75))
+    assert inf.terms.frequency == 0 and inf.terms.redemption == pytest.approx(128.0, abs=0.01)

@@ -56,6 +56,14 @@ def _clean_str(s: pd.Series) -> pd.Series:
     return s.astype("string").str.strip().replace("", pd.NA)
 
 
+def parse_psu(ownership) -> bool:
+    """NSDL "Type of Issuer-Ownership": only "Public Sector Undertaking (PSU)" is public sector ("Non PSU" also contains "PSU")."""
+    if not isinstance(ownership, str):
+        return False
+    u = ownership.strip().upper()
+    return "PSU" in u and not u.startswith("NON")
+
+
 def load_nsdl_securities(nsdl_dir: Path) -> pd.DataFrame:
     frames = []
     for p in sorted(Path(nsdl_dir).glob("List_of_securitites*.xlsx")):
@@ -77,7 +85,7 @@ def load_nsdl_securities(nsdl_dir: Path) -> pd.DataFrame:
     out["frequency"] = pd.array(df["frequency_raw"].map(parse_frequency), dtype="Int64")
     out["grade"] = df["rating_raw"].map(parse_grade).astype("string")
     out["sector"] = _clean_str(df["sector"].str.replace(r"\s*\(IN\d+\)\s*$", "", regex=True))
-    out["is_psu"] = df["ownership"].fillna("").str.contains("PSU").astype(bool)
+    out["is_psu"] = df["ownership"].map(parse_psu).astype(bool)
     out["issuer_nature"] = _clean_str(df["issuer_nature"])
     return out
 

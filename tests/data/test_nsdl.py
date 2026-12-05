@@ -44,3 +44,12 @@ def test_load_real_securities():
     assert str(r["maturity_date"])[:10] == "2033-11-10" and r["face_value"] == 100000.0
     rs = load_restructuring(NSDL)
     assert rs["INE002A07791"] == "INE002A07809"
+
+
+@pytest.mark.parametrize("raw,psu", [("Public Sector Undertaking (PSU)", True), ("Non PSU", False), ("Issuer under ILDM Regulations", False),
+                                     (None, False), (float("nan"), False)])
+def test_psu_flag(raw, psu):
+    # "Non PSU" contains "PSU": a substring test flagged Bajaj Finance and Muthoot as public-sector issuers
+    from bondval.data.nsdl import parse_psu
+
+    assert parse_psu(raw) is psu

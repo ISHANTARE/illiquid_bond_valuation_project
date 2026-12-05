@@ -19,7 +19,7 @@ tickets = st.one_of(st.floats(allow_nan=True, allow_infinity=True), st.floats(mi
 
 
 @settings(max_examples=300, deadline=None, suppress_health_check=[HealthCheck.too_slow])
-@given(isin=isins, as_of=st.dates(date(2019, 1, 1), date(2030, 12, 31)), ticket=tickets)
+@given(isin=isins, as_of=st.one_of(st.dates(date(2019, 1, 1), date(2030, 12, 31)), st.dates()), ticket=tickets)
 def test_value_never_raises(isin, as_of, ticket):
     from test_engine import check_invariants
 

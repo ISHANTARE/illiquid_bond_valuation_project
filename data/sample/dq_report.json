@@ -22,41 +22,41 @@
   "conventions": {
     "isins": 12906,
     "status": {
-      "ok": 5817,
-      "unreconciled": 2985,
-      "approx": 2944,
-      "rough": 923,
+      "ok": 5522,
+      "unreconciled": 3159,
+      "approx": 3011,
+      "rough": 977,
       "no_terms": 237
     },
     "trade_weighted": {
-      "approx": 0.3115,
+      "approx": 0.3143,
       "no_terms": 0.0004,
-      "ok": 0.506,
-      "rough": 0.1096,
-      "unreconciled": 0.0724
+      "ok": 0.4887,
+      "rough": 0.1155,
+      "unreconciled": 0.0811
     },
     "yield_basis": {
-      "auto": 8885,
-      "compound": 564,
-      "simple": 235
+      "auto": 8673,
+      "compound": 566,
+      "simple": 271
     }
   },
   "prints": {
     "trades_in": 4451170,
     "no_terms": 1845,
-    "unreconciled": 322412,
+    "unreconciled": 360805,
     "no_workout": 864,
     "minor_workout": 3173,
     "tenor<=0": 310,
-    "no_implied_yield": 766,
-    "convention_mismatch": 88099,
+    "no_implied_yield": 540,
+    "convention_mismatch": 81390,
     "no_curve": 0,
-    "prints_out": 337207,
-    "isins": 9683,
+    "prints_out": 335539,
+    "isins": 9509,
     "by_bucket": {
-      "inst": 139619,
-      "retail": 120060,
-      "mid": 77528
+      "inst": 139348,
+      "retail": 118999,
+      "mid": 77192
     }
   },
   "curves": {
@@ -85,8 +85,8 @@
       "2022": {
         "pit_bond": 0.0107,
         "pit_issuer": 0.0169,
-        "snapshot_bond": 0.4113,
-        "snapshot_issuer": 0.4528,
+        "snapshot_bond": 0.4108,
+        "snapshot_issuer": 0.4533,
         "unknown": 0.1083
       },
       "2023": {
@@ -97,25 +97,25 @@
         "unknown": 0.0939
       },
       "2024": {
-        "pit_bond": 0.1217,
-        "pit_issuer": 0.0977,
-        "snapshot_bond": 0.4351,
-        "snapshot_issuer": 0.3159,
+        "pit_bond": 0.1218,
+        "pit_issuer": 0.0978,
+        "snapshot_bond": 0.4345,
+        "snapshot_issuer": 0.3163,
         "unknown": 0.0296
       },
       "2025": {
-        "pit_bond": 0.1099,
-        "pit_issuer": 0.0741,
-        "snapshot_bond": 0.5854,
-        "snapshot_issuer": 0.2126,
-        "unknown": 0.018
+        "pit_bond": 0.1103,
+        "pit_issuer": 0.0744,
+        "snapshot_bond": 0.5842,
+        "snapshot_issuer": 0.2135,
+        "unknown": 0.0177
       },
       "2026": {
-        "pit_bond": 0.0958,
-        "pit_issuer": 0.0945,
-        "snapshot_bond": 0.761,
-        "snapshot_issuer": 0.0392,
-        "unknown": 0.0095
+        "pit_bond": 0.0967,
+        "pit_issuer": 0.0947,
+        "snapshot_bond": 0.7597,
+        "snapshot_issuer": 0.0396,
+        "unknown": 0.0094
       }
     },
     "snapshot_vs_pit": {
@@ -132,11 +132,11 @@
         "snapshot_differs_share": 0.4365
       },
       "2023": {
-        "prints_with_both": 1521,
-        "snapshot_differs_share": 0.3156
+        "prints_with_both": 1520,
+        "snapshot_differs_share": 0.3151
       },
       "2024": {
-        "prints_with_both": 4696,
+        "prints_with_both": 4691,
         "snapshot_differs_share": 0.2319
       },
       "2025": {
@@ -144,16 +144,16 @@
         "snapshot_differs_share": 0.2695
       },
       "2026": {
-        "prints_with_both": 21747,
-        "snapshot_differs_share": 0.2059
+        "prints_with_both": 21648,
+        "snapshot_differs_share": 0.2069
       }
     }
   },
-  "build_seconds": 152.1,
+  "build_seconds": 158.1,
   "sample": {
     "from": "2025-07-01",
-    "prints": 173495,
-    "isins": 4782,
+    "prints": 172057,
+    "isins": 4678,
     "note": "subset of the full processed store; DQ counts above describe the full build"
   }
 }

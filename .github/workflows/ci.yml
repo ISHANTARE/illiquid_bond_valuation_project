@@ -7,12 +7,14 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    env:
+      UV_PYTHON: "3.12.8"  # same interpreter as the Docker image
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
         with:
           version: "0.10.9"
-      - run: uv python install 3.12
+      - run: uv python install 3.12.8
       - run: uv sync --frozen
       - run: uv run pytest -q
 

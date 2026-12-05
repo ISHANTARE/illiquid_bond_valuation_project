@@ -18,6 +18,7 @@ import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
+from bondval.engine import MAX_RANGE_BP  # noqa: E402
 from bondval.eval.metrics import crps_from_quantiles, day_bootstrap, mae, pit_values, rmse, wilson_ci  # noqa: E402
 from bondval.model.gbm import QUANTILES  # noqa: E402
 
@@ -83,11 +84,20 @@ def headline(r: pd.DataFrame) -> dict:
     lo, hi = day_bootstrap(days, r["covered_90"].to_numpy(dtype=float))
     gain = np.abs(c["pred_spread_bp"] - c["actual_spread_bp"]) - np.abs(c["base_last_spread_bp"] - c["actual_spread_bp"])
     glo, ghi = day_bootstrap(c["date"].astype(str).to_numpy(), gain.to_numpy()) if len(c) else (float("nan"), float("nan"))
+    width = Q[:, 6] - Q[:, 0]
+    served = r[width <= MAX_RANGE_BP]
+    retail = r[r["bucket"].astype(str) == "retail"]
     return {
         "test_prints": len(r), "bonds": int(r["isin"].nunique()),
-        "cov50": _cov(r, "covered_50"), "cov80": _cov(r, "covered_80"), "cov90": _cov(r, "covered_90"), "cov90_aci": _cov(r, "covered_90_aci"),
+        # the served policy (CQR, alpha frozen per month from the ACI path): what a user of the API/UI gets
+        "cov50": _cov(r, "covered_50"), "cov80": _cov(r, "covered_80"), "cov90": _cov(r, "covered_90"),
+        "cov90_cqr": _cov(r, "covered_90_cqr") if "covered_90_cqr" in r else "–",  # plain CQR, no alpha adjustment
+        "cov90_aci": _cov(r, "covered_90_aci"),  # online ACI: a diagnostic, its long-run coverage is ~guaranteed by construction
+        "share_refused_range_too_wide": float((width > MAX_RANGE_BP).mean()),
+        "cov90_where_served": _cov(served, "covered_90") if len(served) else "–",
         "cov90_price": _cov(r, "covered_price_90") if "covered_price_90" in r else "–",
         "cov90_price_where_conventions_fit": _cov(r[r["yield_source"] == "price"], "covered_price_90") if "yield_source" in r else "–",
+        "cov90_price_retail": _cov(retail, "covered_price_90") if len(retail) and "covered_price_90" in r else "–",
         "share_convention_mismatch": float((r["yield_source"] == "nse").mean()) if "yield_source" in r else float("nan"),
         "cov90_day_bootstrap": f"[{lo:.3f}, {hi:.3f}]",
         "mae_model_bp_all_rows": mae(r["pred_spread_bp"] - r["actual_spread_bp"]),
@@ -112,8 +122,12 @@ def _plots(r: pd.DataFrame, out: Path) -> None:
     emp = [r[f"covered_{int(x * 100)}"].mean() for x in lv]
     err = [wilson_ci(int(r[f"covered_{int(x * 100)}"].sum()), len(r)) for x in lv]
     ax.plot([0.4, 1], [0.4, 1], color="#999", lw=1, label="perfect calibration")
-    ax.errorbar(lv, emp, yerr=[[e - lo for e, (lo, _) in zip(emp, err)], [hi - e for e, (_, hi) in zip(emp, err)]], fmt="o", color="#1f5fa6", label="CQR (Wilson 95% CI)")
-    ax.plot([0.9], [r["covered_90_aci"].mean()], "s", color="#d9822b", label="CQR + ACI (90%)")
+    ax.errorbar(lv, emp, yerr=[[e - lo for e, (lo, _) in zip(emp, err)], [hi - e for e, (_, hi) in zip(emp, err)]], fmt="o", color="#1f5fa6",
+                label="served: CQR, alpha frozen monthly (Wilson 95% CI)")
+    if "covered_90_cqr" in r:
+        ax.plot(lv, [r[f"covered_{int(x * 100)}_cqr"].mean() for x in lv], "x", color="#555", label="plain CQR")
+    ax.plot(lv, [r[f"covered_{int(x * 100)}_aci"].mean() if f"covered_{int(x * 100)}_aci" in r else np.nan for x in lv], "s", color="#d9822b",
+            ms=4, label="online ACI (diagnostic)")
     ax.set_xlabel("nominal coverage")
     ax.set_ylabel("empirical coverage on illiquid test prints")
     ax.legend(loc="upper left", fontsize=8)
@@ -214,7 +228,17 @@ def write_report(results: pd.DataFrame, store, cfg, out_dir: Path) -> Path:
     tb = []
     for k, g in r.groupby("bucket"):
         tb.append({"bucket": k, "n": len(g), "mean actual spread bp": float(g["actual_spread_bp"].mean()), "mean predicted bp": float(g["pred_spread_bp"].mean()),
-                   "model MAE bp": mae(g["pred_spread_bp"] - g["actual_spread_bp"]), "90% cov": _cov(g, "covered_90")})
+                   "model MAE bp": mae(g["pred_spread_bp"] - g["actual_spread_bp"]), "90% cov": _cov(g, "covered_90"),
+                   "90% ₹ cov": _cov(g, "covered_price_90")})
+    rupee = []
+    cr = c.assign(fit=np.where(c["yield_source"].astype(str) == "price", "conventions fit NSE", "conventions don't fit"),
+                  tenor=np.where(c["tenor_years"] >= 1, ">= 1 year", "< 1 year"))
+    for keys, g in cr.groupby(["fit", "bucket", "tenor"], sort=True):
+        if len(g) < 30:
+            continue
+        rupee.append({"conventions": keys[0], "ticket": keys[1], "tenor": keys[2], "n": len(g),
+                      "model MAE ₹/100": mae(g["pred_price"] - g["actual_price"]), "last price MAE ₹/100": mae(g["base_last_price"] - g["actual_price"]),
+                      "90% ₹ cov": _cov(g, "covered_price_90")})
     md = f"""# Walk-forward backtest report
 
 Test set: prints of bonds that had not traded for ≥ {cfg.illiquid_min_days} days (or never), valued as of the start of their trade
@@ -256,6 +280,14 @@ Share of test prints whose snapshot grade differs from the point-in-time grade, 
 
 {_table(tb)}
 ![coverage by group](coverage_by_group.png)
+
+## Rupee accuracy by convention fit and ticket size
+
+On common rows. Where our inferred coupon schedule doesn't reproduce NSE's own price for the bond ("don't fit"), the model's
+yield is converted to ₹ with that schedule and loses to the bond's last traded price; where it fits, the model wins.
+Valuations of bonds whose latest print doesn't fit are flagged `price_conventions_unverified`; treat their ₹ figures with care.
+
+{_table(rupee)}
 
 ## Environment
 
