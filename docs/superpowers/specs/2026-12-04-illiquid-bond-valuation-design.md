@@ -1,3 +1,5 @@
+> **Historical document:** the design as written on 2026-12-04, before the build. Some choices changed during and after it (for example the calibration groups, the served adaptive alpha and the refusals). The current design is in [README.md](../../../README.md) and [SUBMISSION.md](../../../SUBMISSION.md); what changed and why is in [docs/ai-log.md](../../ai-log.md).
+
 # Illiquid Corporate Bond Valuation & Uncertainty Calibration — Design
 
 **Date:** 2026-12-04 · **Problem:** Yubi Engineering Campus Challenge, Problem 2 · **Hard deadline:** Sunday 2026-12-06 17:00 IST (commit freeze)

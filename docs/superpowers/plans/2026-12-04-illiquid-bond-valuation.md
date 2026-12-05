@@ -1,3 +1,5 @@
+> **Historical document:** the build plan as written on 2026-12-04, kept as a record of how the project was built with an AI assistant (see [docs/ai-log.md](../../ai-log.md)). It is not maintained; the current design is in [README.md](../../../README.md) and [SUBMISSION.md](../../../SUBMISSION.md).
+
 # Illiquid Bond Valuation Engine — Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.

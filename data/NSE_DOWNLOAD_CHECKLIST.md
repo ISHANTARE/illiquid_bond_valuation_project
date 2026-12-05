@@ -1,3 +1,5 @@
+> **Historical working list:** used for the first manual downloads. The full 2021-01-01 to 2026-12-04 history was later downloaded the same way, 7 days at a time; see [SOURCES.md](SOURCES.md).
+
 # NSE CBRICS download checklist
 
 Page: https://bricsonline.nseindia.com/bondsnew/rest/public?r=sebiannexure1

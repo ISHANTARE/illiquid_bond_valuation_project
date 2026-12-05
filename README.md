@@ -31,7 +31,7 @@ docker run --rm bondval
 
 Nothing in it depends on the shipped dates: the test window, the valuation date and the demo bonds all come from whatever store `DATA` points to. Value your own bonds with `make run DEMO="--value INE002A07809 INE115A07RE1"` (add `AS_OF=YYYY-MM-DD` for another date).
 
-It takes about 43 s natively on a 16-thread laptop. CI builds the Docker image from scratch and times build + run against the 3-minute budget on every push (113 s on the last run measured before the latest changes, which add little run time). `make run DATA=data/sample` runs the same steps on the smaller committed sample (Jul 2025 to Dec 2026).
+It takes about 43 s natively on a 16-thread laptop. CI builds the Docker image from scratch and times build + run against the 3-minute budget on every push: 98 s for the current code (58 s build, 40 s run) on a GitHub runner. `make run DATA=data/sample` runs the same steps on the smaller committed sample (Jul 2025 to Dec 2026).
 
 Without `make` (for example in Windows PowerShell), the same run is one command, and the UI is a second:
 
@@ -46,18 +46,41 @@ Then open http://127.0.0.1:8000. With Docker only, the UI is one command too (it
 docker run --rm -p 8000:8000 bondval sh -c "make run && uv run bondval serve --data data/processed --artifacts reports/fast/artifacts --host 0.0.0.0 --read-only"
 ```
 
-Setup for local runs: [uv](https://docs.astral.sh/uv/) 0.10.9, then `uv sync` (Python 3.12, all versions pinned with hashes in `uv.lock`).
+Setup for local runs: [uv](https://docs.astral.sh/uv/) 0.10.9, then `uv sync --frozen` (Python 3.12; every package version pinned with hashes in `uv.lock`, and `--frozen` refuses to change them).
 
 Other targets:
 
 | command | what it does |
 |---|---|
-| `make test` | 240+ tests: unit, invariants, property-based (Hypothesis), leakage poisoning, ingest edge cases |
+| `make test` | 300+ tests: unit, invariants, property-based (Hypothesis), leakage poisoning, ingest edge cases, out-of-sample CLI runs (3 need the raw files and skip without them) |
 | `make verify` | independent re-derivation of data and calculations on the raw files → `docs/verification.md` |
 | `make serve` | FastAPI service + the six-view UI at http://127.0.0.1:8000 (run `make run` first) |
 | `make bench` | kernel throughput, batch valuation, single and API latency → `docs/benchmarks.md` |
 | `make build` | rebuild `data/processed` from raw files (raw data is not in git: see [data/SOURCES.md](data/SOURCES.md)) |
 | `make full` | the full 2021–2026 walk-forward backtest on all data (about 10 min on 16 threads) |
+
+## Reproduce our results
+
+Everything `make run` prints is deterministic: the same commit gives the same numbers on any machine. We checked this on CI. The Docker run on a Linux GitHub runner (Python 3.12.8) printed the same headline and the same three valuations, to the last digit, as a native Windows run (Python 3.12.13). Only the timings and the report path's slashes differ.
+
+1. Check out the submitted commit: `git clone https://github.com/ISHANTARE/illiquid_bond_valuation_project && cd illiquid_bond_valuation_project && git checkout <SHA>`.
+2. Run it, either way:
+   - `docker build -t bondval . && docker run --rm bondval` (needs only Docker; base images pinned by digest, Python packages by hash), or
+   - install [uv](https://docs.astral.sh/uv/) 0.10.9, `uv sync --frozen`, then `make run` (or the PowerShell command above).
+3. Compare with what we got:
+
+| `make run` prints | expected |
+|---|---|
+| test_prints | 5012 |
+| cov50 / cov80 / cov90 | 0.496 / 0.792 / 0.887 |
+| cov90_aci | 0.901 |
+| mae_model_bp / mae_last_spread_bp | 33.6339 / 36.5796 |
+| mae_model_price / mae_last_price | 0.731674 / 0.869061 |
+| demo bonds, clean price | INE861G08076 95.224736, INE756I08256 98.062365, INE219X07298 96.110842 |
+
+- **The published five-year results:** `make full` (about 10 minutes on 16 threads) rewrites `reports/full/`, to compare with [docs/results/full](docs/results/full/report.md).
+- **The tests:** `make test`; three tests that need the raw files skip without them.
+- **Rebuilding the store from raw files** (`make build`) needs the same raw downloads, which are not in git ([data/SOURCES.md](data/SOURCES.md)). The committed `data/processed/` is what every number above was computed from.
 
 ## The UI
 
@@ -66,13 +89,13 @@ Other targets:
 | view | what it does |
 |---|---|
 | Value a bond | price, 90% range, yield and spread for one ISIN, ticket and date; a chart of the 60 days before that date (each day valued with the market data before it) over the real trades, coloured by ticket size; how the price was built, the trades behind it and plain-language warnings. Past dates that the served model was fitted on are flagged: there it is looking back, not forecasting, and the Backtests view has the honest out-of-sample record |
-| Many bonds | paste ISINs or fill the list with every bond traded in the last 7/30/90/365 days, value them all in one vectorised pass (the whole ~9,500-bond universe in a few seconds), sort, and download a CSV |
+| Many bonds | paste ISINs or fill the list with every bond traded in the last 7/30/90/365 days, value them all in one vectorised pass (about 3,500 live bonds in 4 s), sort, and download a CSV |
 | Backtests | read the published, local and demo backtest reports (tables and plots), or run a new fast or full backtest for any test window as a background job and read its report when it finishes |
 | Speed | the published benchmarks, or a quick benchmark run on this machine |
 | Data | where the numbers come from: trade counts at every cleaning step, how many bonds' coupon schedules match NSE, curve coverage; rebuild the store from raw files (when `data/raw/` is present) and reload it without restarting |
 | Checks | the independent verification and the sensitivity study, or rerun the verification on the raw files |
 
-Jobs (backtest, benchmark, rebuild, checks) run one at a time as fixed `bondval` command lines with validated parameters; `bondval serve --read-only` turns them off. Their output goes to `reports/ui/`.
+Jobs (backtest, benchmark, rebuild, checks) run one at a time as fixed `bondval` command lines with validated parameters; they must be requested as JSON, so another web page can't start them, and `bondval serve --read-only` turns them off. Their output goes to `reports/ui/`.
 
 ## Results (full walk-forward run, 2021-12 → 2026-12)
 
@@ -155,9 +178,9 @@ uv run bondval backtest --data data/processed --fast --test-months 4 --out repor
 | `bondval report --results --data` | regenerate a report from a saved backtest |
 | `bondval value ISIN... --as-of --ticket --data --artifacts` | JSON valuation(s) or typed refusal |
 | `bondval bench --data --artifacts` | benchmarks |
-| `bondval serve --data --artifacts [--port] [--read-only]` | API + UI |
+| `bondval serve --data --artifacts [--host] [--port] [--read-only]` | API + UI (`--host 0.0.0.0` inside Docker) |
 
-API: `GET /value?isin=&as_of=&ticket=`, `GET /bond/{isin}`, `GET /history/{isin}?days=&ticket=&end=`, `POST /api/batch`, `GET /api/universe`, `GET /api/reports`, `GET /api/data`, `GET /api/docs/{name}`, `POST /api/jobs/{backtest|bench|build|verify}`, `GET /api/jobs/{id}`, `POST /api/reload`, `GET /health`, and the UI at `/`.
+API: `GET /value?isin=&as_of=&ticket=`, `GET /bond/{isin}`, `GET /history/{isin}?days=&ticket=&end=`, `POST /api/batch`, `GET /api/universe`, `GET /api/reports`, `GET /api/data`, `GET /api/docs/{name}`, `POST /api/jobs/{backtest|bench|build|verify}` (JSON body), `GET /api/jobs/{id}`, `POST /api/reload` (JSON body), `GET /health`, and the UI at `/`.
 
 ## Data and licensing
 
