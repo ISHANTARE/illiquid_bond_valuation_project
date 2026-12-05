@@ -109,8 +109,11 @@ def _serve(args: argparse.Namespace) -> int:
     from bondval.api.app import create_app
     from bondval.engine import Engine
 
-    app = create_app(Engine.load(Path(args.artifacts), Path(args.data)), data_dir=Path(args.data), artifacts_dir=Path(args.artifacts),
-                     read_only=args.read_only)
+    from bondval.api.app import warm_up
+
+    engine = Engine.load(Path(args.artifacts), Path(args.data))
+    app = create_app(engine, data_dir=Path(args.data), artifacts_dir=Path(args.artifacts), read_only=args.read_only)
+    print(f"warmed up in {warm_up(engine):.1f} s")
     print(f"bondval UI: http://{args.host}:{args.port}/")
     uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
     return 0

@@ -196,3 +196,39 @@ def test_state_changing_posts_need_json(client, url):
 def test_history_reports_the_fitted_period(client):
     r = client.get("/history/INE001A07011", params={"days": 10, "ticket": 5, "end": "2025-06-11"})
     assert r.status_code == 200 and "fitted_through" in r.json()
+
+
+@pytest.mark.parametrize("kind,call", [
+    ("batch", lambda c: c.post("/api/batch", json={"isins": ["INE001A07011"], "as_of": "2025-06-11", "ticket": 5})),
+    ("history", lambda c: c.get("/history/INE001A07011", params={"days": 10, "ticket": 5, "end": "2025-06-10"})),
+])
+def test_heavy_requests_get_429_when_all_slots_are_busy(client, kind, call):
+    # stress workloads: past the concurrency cap a heavy request is turned away at once (Retry-After) instead of
+    # queueing and slowing every other request; seen before: 8 parallel batches pushed /value from 0.04 s to 3.9 s
+    slots = client.app.state.heavy_slots[kind]
+    held = 0
+    while slots.acquire(blocking=False):
+        held += 1
+    try:
+        r = call(client)
+        assert r.status_code == 429 and "retry-after" in r.headers
+    finally:
+        for _ in range(held):
+            slots.release()
+    assert call(client).status_code == 200
+
+
+def test_oversized_request_bodies_are_rejected_before_parsing(client):
+    from bondval.api.app import MAX_BODY_BYTES
+
+    big = b'{"isins": "' + b"x" * (MAX_BODY_BYTES + 10) + b'"}'
+    r = client.post("/api/batch", content=big, headers={"Content-Type": "application/json"})
+    assert r.status_code == 413
+    r = client.post("/api/batch", content=iter([big[:500_000], big[500_000:]]), headers={"Content-Type": "application/json"})
+    assert r.status_code == 413  # chunked upload, no Content-Length: counted while streaming
+
+
+def test_warm_up_values_a_bond_so_the_first_request_is_fast(client):
+    from bondval.api.app import warm_up
+
+    assert warm_up(client.app.state.engine_ref()) >= 0.0

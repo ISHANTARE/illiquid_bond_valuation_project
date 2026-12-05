@@ -97,6 +97,8 @@ Everything `make run` prints is deterministic: the same commit gives the same nu
 
 Jobs (backtest, benchmark, rebuild, checks) run one at a time as fixed `bondval` command lines with validated parameters; they must be requested as JSON, so another web page can't start them, and `bondval serve --read-only` turns them off. Their output goes to `reports/ui/`.
 
+Under load the API protects itself instead of slowing down for everyone: at most 2 batch and 4 history requests run at once, and the next one gets `429` with `Retry-After` straight away. Request bodies over 1 MB get `413` before they are parsed, and `serve` warms the engine up before it starts listening, so the first request is not slow. Single valuations (`/value`) are never queued.
+
 ## Results (full walk-forward run, 2021-12 → 2026-12)
 
 The test set is 80,481 prints of 8,866 bonds that had not traded for ≥ 7 days. Each print is valued at the start of its day using only earlier data. Coverage is scored on exactly the ranges the service would have served that day: conformal ranges calibrated per rating × staleness × ticket size, with each band's miscoverage frozen for the month from the adaptive (ACI) path before it and never narrower than plain CQR. Bracketed figures are 95% intervals.

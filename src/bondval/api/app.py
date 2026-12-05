@@ -11,6 +11,8 @@ from __future__ import annotations
 import json
 import re
 import sys
+import threading
+import time
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -29,6 +31,9 @@ STATIC = Path(__file__).parent / "static"
 _REF_COLS = ["isin", "issuer_name", "description", "coupon_pct", "frequency", "maturity_date", "face_value", "issue_size",
              "grade", "rating_raw", "sector", "issuer_nature", "is_psu", "conv_status", "yield_basis"]
 MAX_BATCH = 10_000
+MAX_BODY_BYTES = 1_000_000  # a 10,000-ISIN batch is ~150 kB; anything far larger is refused before it is parsed
+HEAVY_SLOTS = {"batch": 2, "history": 4}  # concurrent heavy requests; past this, 429 at once instead of queueing
+RETRY_AFTER_S = "2"
 _FILE_RE = re.compile(r"^[A-Za-z0-9_.-]+\.(png|md|json)$")
 _UI_RUN_RE = re.compile(r"^backtest-[0-9]{8}-[0-9]{6}$")
 DOCS = {"benchmarks": "docs/benchmarks.md", "verification": "docs/verification.md", "sensitivity": "docs/results/sensitivity.md",
@@ -82,11 +87,80 @@ def _err(status: int, msg: str) -> JSONResponse:
     return JSONResponse(status_code=status, content={"error": msg})
 
 
+def _busy(kind: str) -> JSONResponse:
+    return JSONResponse(status_code=429, content={"error": f"busy: too many {kind} requests at once, retry in a moment"},
+                        headers={"Retry-After": RETRY_AFTER_S})
+
+
+class BodySizeLimit:
+    """ASGI middleware: refuse request bodies over ``limit`` bytes with 413 before the app parses them. A declared
+    Content-Length is checked up front; a chunked body is read (up to the limit) and then replayed to the app."""
+
+    def __init__(self, app, limit: int = MAX_BODY_BYTES) -> None:
+        self.app, self.limit = app, limit
+
+    async def _too_large(self, send) -> None:
+        body = json.dumps({"error": f"request body over {self.limit:,} bytes"}).encode()
+        await send({"type": "http.response.start", "status": 413,
+                    "headers": [(b"content-type", b"application/json"), (b"content-length", str(len(body)).encode())]})
+        await send({"type": "http.response.body", "body": body})
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        headers = dict(scope.get("headers") or [])
+        declared = headers.get(b"content-length")
+        if declared is not None:
+            if declared.isdigit() and int(declared) > self.limit:
+                return await self._too_large(send)
+            return await self.app(scope, receive, send)
+        if scope.get("method") not in ("POST", "PUT", "PATCH"):
+            return await self.app(scope, receive, send)
+        chunks, seen, more = [], 0, True
+        while more:
+            msg = await receive()
+            if msg["type"] == "http.disconnect":
+                return
+            chunk = msg.get("body", b"")
+            seen += len(chunk)
+            if seen > self.limit:
+                return await self._too_large(send)
+            chunks.append(chunk)
+            more = msg.get("more_body", False)
+        data, replayed = b"".join(chunks), False
+
+        async def replay():
+            nonlocal replayed
+            if not replayed:
+                replayed = True
+                return {"type": "http.request", "body": data, "more_body": False}
+            return await receive()
+
+        return await self.app(scope, replay, send)
+
+
+def warm_up(engine: Engine) -> float:
+    """Value one recently traded bond (single and batch paths) so Numba compilation and per-bond caches are built
+    before the first real request; best effort, returns the seconds it took."""
+    t0 = time.perf_counter()
+    p = engine.store.prints
+    if len(p):
+        isin, as_of = str(p["isin"].iloc[-1]), engine.store.last_date + timedelta(days=1)
+        try:
+            engine.value(isin, as_of, 5.0)
+            engine.value_batch([isin], as_of, 5.0)
+        except Exception:  # a failed warm-up must never stop the server from starting
+            pass
+    return time.perf_counter() - t0
+
+
 def create_app(engine: Engine, data_dir: Path | None = None, artifacts_dir: Path | None = None, root: Path | None = None,
                read_only: bool = False) -> FastAPI:
     """``data_dir``/``artifacts_dir`` are where ``engine`` was loaded from (needed to reload it and to
     run jobs on the same data); ``root`` is the project folder jobs run in and reports are read from."""
     app = FastAPI(title="bondval", description="Illiquid Indian corporate bond valuation with calibrated uncertainty")
+    app.add_middleware(BodySizeLimit, limit=MAX_BODY_BYTES)
+    app.state.heavy_slots = {k: threading.BoundedSemaphore(n) for k, n in HEAVY_SLOTS.items()}
 
     @app.middleware("http")
     async def json_only_for_actions(request: Request, call_next):
@@ -103,6 +177,8 @@ def create_app(engine: Engine, data_dir: Path | None = None, artifacts_dir: Path
 
     def eng() -> Engine:
         return state["engine"]
+
+    app.state.engine_ref = eng
 
     def raw_available() -> bool:
         return all((root / "data" / "raw" / d).is_dir() for d in ("nse", "fbil", "nsdl"))
@@ -173,7 +249,13 @@ def create_app(engine: Engine, data_dir: Path | None = None, artifacts_dir: Path
         e = _parse_date(end) if end else None
         if end and e is None:
             return _err(400, "end must be YYYY-MM-DD")
-        return history(isin.strip().upper(), int(min(max(days, 5), 370)), t, e)
+        slots = app.state.heavy_slots["history"]
+        if not slots.acquire(blocking=False):
+            return _busy("history")
+        try:
+            return history(isin.strip().upper(), int(min(max(days, 5), 370)), t, e)
+        finally:
+            slots.release()
 
     # ------------------------------------------------------------------ many bonds at once
     @app.get("/api/info")
@@ -201,6 +283,15 @@ def create_app(engine: Engine, data_dir: Path | None = None, artifacts_dir: Path
 
     @app.post("/api/batch")
     def batch(payload: dict = Body(...)):
+        slots = app.state.heavy_slots["batch"]
+        if not slots.acquire(blocking=False):
+            return _busy("batch")
+        try:
+            return _batch(payload)
+        finally:
+            slots.release()
+
+    def _batch(payload: dict):
         e = eng()
         raw = payload.get("isins") or []
         if isinstance(raw, str):

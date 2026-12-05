@@ -72,7 +72,8 @@ async function run(isin, ticket, asOf) {
   const caveat = fitted && asOf <= fitted
     ? ` Caution: the served model was calibrated on trades through ${longDate(fitted)}, so on these past days it has seen the outcomes and its ranges look better than a live forecast would. The Backtests view has the honest out-of-sample record.`
     : "";
-  $("chart-note").textContent = h.ok ? `The 60 days up to ${longDate(asOf)}, each day valued with the market data before it. Ticket ₹${fmt(ticket, 2)} lakh.${caveat}` : "";
+  $("chart-note").textContent = h.ok ? `The 60 days up to ${longDate(asOf)}, each day valued with the market data before it. Ticket ₹${fmt(ticket, 2)} lakh.${caveat}`
+    : h.status === 429 ? "The server is busy with other requests; value the bond again in a moment to draw the chart." : "";
 }
 
 function renderValuation(v, ref) {
