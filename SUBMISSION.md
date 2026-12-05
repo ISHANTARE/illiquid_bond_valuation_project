@@ -2,7 +2,7 @@
 **Candidate Name:** Ishan Tare
 **Institution & Roll Identifier:** VIT Vellore | 23BCE0603 (NeoPAT ID: A7M7Z2V6)
 **GitHub Repository Link:** https://github.com/ISHANTARE/yubi-challenge-ishan-tare
-**Target Commit Hash:** [SHA]
+**Target Commit Hash:** 5ac2eebb4f62bda8c8c678aed4512ae8483c4c35
 
 ## 1. Problem Definition
 
