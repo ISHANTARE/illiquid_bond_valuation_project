@@ -29,7 +29,7 @@ docker run --rm bondval
 - runs a fast walk-forward backtest over Sep–Dec 2026, trained on the most recent 150 k price points, and writes `reports/fast/report.md` with plots plus the serving artifacts;
 - values three demo bonds as of 4 Dec 2026 and prints JSON: LIC Housing 7.73% 2027, a Navi Finserv monthly-coupon retail NCD and Reliance 7.79% 2033.
 
-It takes about 42 s natively on a 16-thread laptop and about 60 s in Docker limited to 4 CPUs; CI builds the image from scratch and runs it against the 3-minute budget. `make run DATA=data/sample` runs the same steps on the smaller committed sample (Jul 2025 to Dec 2026).
+It takes about 42 s natively on a 16-thread laptop. CI builds the Docker image from scratch and runs it against the 3-minute budget: 98 s in total (61 s build, 37 s run) on a GitHub runner. `make run DATA=data/sample` runs the same steps on the smaller committed sample (Jul 2025 to Dec 2026).
 
 Without `make` (for example in Windows PowerShell), the same run is one command, and the UI is a second:
 

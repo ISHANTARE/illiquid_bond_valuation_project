@@ -46,7 +46,7 @@ Walk-forward 2021-12 → 2026-12, quarterly retraining; 80,733 test prints (9,03
 | paired gain vs last spread | -2.18 bp [-2.35, -2.01]; all-rows MAE 33.01, median 12.70 |
 | MAE ₹/100 | model 0.794; last price 0.823 |
 
-The model beats last spread every year and in every staleness bucket. Speed (16-thread laptop, full store): valuation p50 48.0 ms; 3,546 live bonds in 2.09 s; `make run` 42 s (Docker, 4 CPUs: 60 s).
+The model beats last spread every year and in every staleness bucket. Speed (16-thread laptop, full store): valuation p50 48.0 ms; 3,546 live bonds in 2.09 s; `make run` 42 s; CI Docker build+run 98 s.
 
 ## 7. Trade-Off Analysis & Scalability Limits
 
